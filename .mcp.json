@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "robot": {
+      "command": "H:\\robot\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "mcp_server.server"],
+      "cwd": "H:\\robot",
+      "env": {
+        "ROBOT_TRANSPORT": "conqueror",
+        "ROBOT_IP": "192.168.4.1",
+        "ROBOT_CAPTURE_URL": "http://192.168.4.1/capture",
+        "OLLAMA_URL": "http://localhost:11434",
+        "VLM_MODEL": "llava:7b",
+        "DASHBOARD_URL": "http://127.0.0.1:8765"
+      }
+    }
+  }
+}

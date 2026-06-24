@@ -1,0 +1,4 @@
+opencv-python>=4.10
+httpx>=0.27
+mcp[cli]>=1.2
+pydantic>=2.8
