@@ -1,0 +1,11 @@
+{
+  "spin_pct": 78,
+  "secs_per_rev": 3.536,
+  "elapsed_s": 4.06,
+  "frames": 14,
+  "peak_similarity": 0.819,
+  "away_at_s": 0.304,
+  "method": "seed_match",
+  "ts": 1782957587.758597,
+  "auto_profile": "auto_78pct_1782957587"
+}

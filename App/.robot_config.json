@@ -1,0 +1,31 @@
+{
+  "vlm_model": "moondream",
+  "sonar_spin_pct": 60,
+  "sonar_revs": 2,
+  "sonar_ping_hz": 12,
+  "sonar_head_pan": 30,
+  "sonar_head_tilt": 45,
+  "gyro_drift_dps": 0.0,
+  "spin_rate_model": {
+    "m": 2.102,
+    "b": -15.78,
+    "points": [
+      [
+        55,
+        96.3
+      ],
+      [
+        70,
+        134.7
+      ],
+      [
+        85,
+        166.8
+      ],
+      [
+        100,
+        190.7
+      ]
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "spin_pct": 40,
+  "secs_per_rev": 2.102,
+  "ts": 1782962889.922454,
+  "elapsed_s": 5.05,
+  "revs": 3,
+  "rev_durations_s": [
+    2.19,
+    2.015
+  ],
+  "yaw_samples": 71,
+  "method": "imu_yaw",
+  "escalations": 0,
+  "rekicks": 0,
+  "auto_profile": "auto_40pct_1782962889"
+}

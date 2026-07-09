@@ -1,5 +1,0 @@
-dispatcher
-mcp_server
-perception
-skills
-transport

@@ -1,7 +1,30 @@
-__pycache__/
-*.pyc
+# ── Large vendor archives / kit downloads ──────────────────────────────
+# GitHub rejects any single file >100MB. The ELEGOO kit zip is ~400MB.
+# Keep it locally, never commit it. Same for the bundled library zips.
+*.zip
+
+# Compiled firmware binaries (build artifacts — regenerated on flash)
+*.ino.bin
+
+# ── Python (the App/ project) ──────────────────────────────────────────
+App/.venv/
 .venv/
-.env
-*.log
-memory/*.db
-memory/*.qdrant
+**/__pycache__/
+*.pyc
+*.pyo
+App/robot.egg-info/
+*.egg-info/
+
+# ── Runtime / session state (regenerated at run time) ──────────────────
+.dispatcher.pid
+.last_session
+.session_stats.json
+.tmp_index.html.gz
+App/.dispatcher.pid
+App/.last_session
+App/.session_stats.json
+App/.tmp_index.html.gz
+
+# ── OS / editor cruft ──────────────────────────────────────────────────
+.DS_Store
+Thumbs.db

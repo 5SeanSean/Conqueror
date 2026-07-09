@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "H:\\robot\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["service.py"],
+      "port": 8765,
+      "autoPort": false
+    },
+    {
+      "name": "dashboard-mock",
+      "runtimeExecutable": ".venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-c", "import os; os.environ['ROBOT_TRANSPORT']='mock'; import uvicorn; uvicorn.run('dashboard.app:app', host='127.0.0.1', port=int(os.environ.get('PORT','8767')), log_level='warning')"],
+      "autoPort": true
+    }
+  ]
+}
