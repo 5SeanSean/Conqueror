@@ -377,8 +377,16 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
 /* ---- N=21: ultrasonic telemetry — works with official Elegoo app ---- */
 void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
 {
-  AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm);
-  UltrasoundDetectionStatus = function_xxx(UltrasoundData_cm,0,ObstacleDetection);
+  // Rate-limit the blocking pulseIn() read to 20Hz. Live sonar mode polls this
+  // handler on every loop tick; without this gate each poll blocks up to 12ms,
+  // starving the software servo glide loop and causing visible head shake.
+  // Between pings we report the cached value so the host still gets a reply.
+  static unsigned long pingTick = 0;
+  if (millis() - pingTick >= 50) {
+    pingTick = millis();
+    AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm);
+    UltrasoundDetectionStatus = function_xxx(UltrasoundData_cm,0,ObstacleDetection);
+  }
   if (is_get==1) {
     Serial.print('{'); Serial.print(CommandSerialNumber);
     Serial.print(UltrasoundDetectionStatus ? F("_true}") : F("_false}"));

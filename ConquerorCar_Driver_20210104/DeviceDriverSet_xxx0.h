@@ -132,9 +132,19 @@ private:
 
 
 #define SERVO_MAX_DEG_PER_SEC 120.0f
-#define SERVO_UPDATE_MS        10
+#define SERVO_UPDATE_MS        20
 #define SERVO_US_MIN          500
 #define SERVO_US_MAX         2400
+
+// Idle-detach: once an axis has held still for this long, stop pulsing it so a
+// hunting analog servo relaxes and goes quiet (this is the fix for the buzz that
+// creeps in during live mode and clears when you move the head). It re-attaches
+// instantly on the next move command. Tilt holds the head against gravity, so if
+// the head droops while idle set SERVO_DETACH_TILT to 0 to keep tilt driven.
+#define SERVO_IDLE_DETACH_MS  600     // stillness before a servo is released
+#define SERVO_SETTLE_DEG      0.5f    // within this of target = "arrived"
+#define SERVO_DETACH_PAN      1       // 1 = release pan when idle (always safe)
+#define SERVO_DETACH_TILT     1       // 1 = release tilt when idle (may droop)
 
 class DeviceDriverSet_Servo
 {
@@ -170,8 +180,14 @@ private:
   float _vel_z = 0.0f;
   float _vel_y = 0.0f;
   unsigned long _lastUpdateMs = 0;
+  bool          _att_z = true, _att_y = true;   // is each servo pulsing right now?
+  unsigned long _idleZ = 0, _idleY = 0;         // millis() when the axis went still (0 = moving)
   unsigned int  _angleToUs(float angle);
   float         _clamp(float v, float lo, float hi);
+  // Drive one axis: writes the pulse while moving, releases it once idle.
+  void _updateAxis(Servo &sv, uint8_t pin, float cur, bool moving,
+                   bool &attached, unsigned long &idleSince,
+                   unsigned long now, uint8_t detachEnable);
 };
 
 #endif

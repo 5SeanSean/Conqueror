@@ -130,18 +130,48 @@ void DeviceDriverSet_Servo::DeviceDriverSet_Servo_update(void)
   _lastUpdateMs = now;
   float ms = SERVO_MAX_DEG_PER_SEC * dt;
 
+  // ---- pan (z) ----
   if (_vel_z != 0.0f) _tgt_z = _clamp(_tgt_z + _vel_z*dt, SERVO_PAN_MIN,  SERVO_PAN_MAX);
   float ez = _tgt_z - _cur_z;
   if (ez >  ms) ez =  ms; if (ez < -ms) ez = -ms;
   _cur_z = _clamp(_cur_z + ez, SERVO_PAN_MIN, SERVO_PAN_MAX);
+  float remZ = _tgt_z - _cur_z; if (remZ < 0) remZ = -remZ;
+  bool moveZ = (_vel_z != 0.0f) || (remZ > SERVO_SETTLE_DEG);
+  _updateAxis(_servo_z, PIN_Servo_z, _cur_z, moveZ, _att_z, _idleZ, now, SERVO_DETACH_PAN);
 
+  // ---- tilt (y) ----
   if (_vel_y != 0.0f) _tgt_y = _clamp(_tgt_y + _vel_y*dt, SERVO_TILT_MIN, SERVO_TILT_MAX);
   float ey = _tgt_y - _cur_y;
   if (ey >  ms) ey =  ms; if (ey < -ms) ey = -ms;
   _cur_y = _clamp(_cur_y + ey, SERVO_TILT_MIN, SERVO_TILT_MAX);
+  float remY = _tgt_y - _cur_y; if (remY < 0) remY = -remY;
+  bool moveY = (_vel_y != 0.0f) || (remY > SERVO_SETTLE_DEG);
+  _updateAxis(_servo_y, PIN_Servo_y, _cur_y, moveY, _att_y, _idleY, now, SERVO_DETACH_TILT);
+}
 
-  _servo_z.writeMicroseconds(_angleToUs(_cur_z));
-  _servo_y.writeMicroseconds(_angleToUs(_cur_y));
+void DeviceDriverSet_Servo::_updateAxis(Servo &sv, uint8_t pin, float cur,
+                                        bool moving, bool &attached,
+                                        unsigned long &idleSince,
+                                        unsigned long now, uint8_t detachEnable)
+{
+  if (moving) {
+    if (!attached) { sv.attach(pin, SERVO_US_MIN, SERVO_US_MAX); attached = true; }
+    sv.writeMicroseconds(_angleToUs(cur));
+    idleSince = 0;                    // reset the idle clock while in motion
+    return;
+  }
+  if (!detachEnable) {                // release disabled → hold actively as before
+    if (!attached) { sv.attach(pin, SERVO_US_MIN, SERVO_US_MAX); attached = true; }
+    sv.writeMicroseconds(_angleToUs(cur));
+    return;
+  }
+  if (idleSince == 0) idleSince = now;                 // arrived — start settle timer
+  if (attached && (now - idleSince) >= SERVO_IDLE_DETACH_MS) {
+    sv.detach(); attached = false;                     // relax → stop the buzz
+  } else if (attached) {
+    sv.writeMicroseconds(_angleToUs(cur));             // keep holding until release
+  }
+  // when detached, send nothing — the servo sits quiet
 }
 
 void DeviceDriverSet_Servo::DeviceDriverSet_Servo_setTarget(uint8_t axis, float angle)

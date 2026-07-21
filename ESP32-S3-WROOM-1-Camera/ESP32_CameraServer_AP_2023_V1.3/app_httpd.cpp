@@ -26,11 +26,11 @@
 
 // Face Detection will not work on boards without (or with disabled) PSRAM
 #ifdef BOARD_HAS_PSRAM
-#define CONFIG_ESP_FACE_DETECT_ENABLED 1
+#define CONFIG_ESP_FACE_DETECT_ENABLED 0
 // Face Recognition takes upward from 15 seconds per frame on chips other than ESP32S3
 // Makes no sense to have it enabled for them
 #if CONFIG_IDF_TARGET_ESP32S3
-#define CONFIG_ESP_FACE_RECOGNITION_ENABLED 1
+#define CONFIG_ESP_FACE_RECOGNITION_ENABLED 0
 #else
 #define CONFIG_ESP_FACE_RECOGNITION_ENABLED 0
 #endif
@@ -79,6 +79,7 @@
 
 int led_duty = 0;
 bool isStreaming = false;
+static int led_pin = -1;  // set in setupLedFlash() for core 3.x pin-based ledc
 
 #endif
 
@@ -268,7 +269,7 @@ void enable_led(bool en) {  // Turn LED On or Off
   if (en && isStreaming && (led_duty > CONFIG_LED_MAX_INTENSITY)) {
     duty = CONFIG_LED_MAX_INTENSITY;
   }
-  ledcWrite(LED_LEDC_CHANNEL, duty);
+  ledcWrite(led_pin, duty);
   //ledc_set_duty(CONFIG_LED_LEDC_SPEED_MODE, CONFIG_LED_LEDC_CHANNEL, duty);
   //ledc_update_duty(CONFIG_LED_LEDC_SPEED_MODE, CONFIG_LED_LEDC_CHANNEL);
   log_i("Set LED intensity to %d", duty);
@@ -1410,8 +1411,8 @@ void startCameraServer() {
 
 void setupLedFlash(int pin) {
 #if CONFIG_LED_ILLUMINATOR_ENABLED
-  ledcSetup(LED_LEDC_CHANNEL, 5000, 8);
-  ledcAttachPin(pin, LED_LEDC_CHANNEL);
+  led_pin = pin;
+  ledcAttach(pin, 5000, 8);
 #else
   log_i("LED flash is disabled -> CONFIG_LED_ILLUMINATOR_ENABLED = 0");
 #endif

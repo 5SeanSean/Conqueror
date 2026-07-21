@@ -2,7 +2,7 @@
   "vlm_model": "moondream",
   "sonar_spin_pct": 60,
   "sonar_revs": 2,
-  "sonar_ping_hz": 12,
+  "sonar_ping_hz": 18,
   "sonar_head_pan": 30,
   "sonar_head_tilt": 45,
   "gyro_drift_dps": 0.0,

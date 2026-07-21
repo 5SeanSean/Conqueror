@@ -11,11 +11,12 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 from . import bus
 
 ROOT = Path(__file__).resolve().parent.parent
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 ROBOT_IP = os.environ.get("ROBOT_IP", "192.168.4.1")
 MJPEG_URL = f"http://{ROBOT_IP}:81/stream"
 
@@ -73,15 +74,30 @@ PAGE = """<!doctype html>
   #cam-frame svg text { fill:var(--accent); font:600 2.4px ui-monospace,monospace;
                         paint-order:stroke; stroke:rgba(0,0,0,0.7); stroke-width:0.5; }
   #cam-frame svg text.follow-target { fill:var(--target); }
-  /* Distance beam: a line from top-center toward the middle, length ∝ distance. */
-  #overlay #dist-beam { stroke:#8ef; stroke-width:1.6; vector-effect:non-scaling-stroke;
-                        opacity:0.9; stroke-linecap:round; display:none; }
-  #cam-frame #dist-readout { position:absolute; left:50%; top:0;
-                        transform:translate(-50%,-50%); color:#cff;
+  /* 3D surface ring overlay: translucent WebGL canvas over the camera feed.
+     Sits above the video (z:2) but below the YOLO box SVG (z:3). */
+  #cam-frame #ring3d { position:absolute; inset:0; width:100%; height:100%;
+                       pointer-events:none; z-index:2; }
+  #cam-frame svg#overlay { z-index:3; }
+  #cam-frame #dist-readout { position:absolute; left:50%; top:8px;
+                        transform:translate(-50%,0); color:#cff;
                         background:rgba(0,20,30,0.6); padding:1px 6px; border-radius:3px;
                         font:600 11px ui-monospace,monospace; white-space:nowrap;
                         pointer-events:none; z-index:6; display:none; }
   #cam-frame #dist-readout.show { display:block; }
+
+  /* Distance→color key for the 3D ring (red = near, green = far). */
+  #cam-frame #dist-key { position:absolute; left:8px; bottom:8px; z-index:6;
+                        background:rgba(0,0,0,0.6); border:1px solid var(--line);
+                        border-radius:4px; padding:5px 7px; width:150px;
+                        pointer-events:none; font:10px ui-monospace,monospace; }
+  #cam-frame #dist-key .k-title { color:#9c9; text-transform:uppercase;
+                        letter-spacing:0.5px; margin-bottom:3px; }
+  #cam-frame #dist-key .k-bar { height:8px; border-radius:2px;
+                        background:linear-gradient(90deg,
+                          hsl(0,85%,50%), hsl(60,85%,50%), hsl(120,85%,45%)); }
+  #cam-frame #dist-key .k-ticks { display:flex; justify-content:space-between;
+                        color:#bcb; margin-top:2px; }
 
   /* Radar overlay: always visible in the corner of the camera frame. */
   #radar { position:absolute; right:8px; bottom:8px; width:220px; height:220px;
@@ -248,10 +264,15 @@ PAGE = """<!doctype html>
   <div id="cam">
     <div id="cam-frame">
       <img src="__MJPEG__" alt="robot camera" onerror="this.style.display='none'">
+      <canvas id="ring3d"></canvas>
       <svg id="overlay" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <line id="dist-beam" x1="50" y1="0" x2="50" y2="0"/>
       </svg>
       <div id="dist-readout">— cm</div>
+      <div id="dist-key">
+        <div class="k-title">surface distance</div>
+        <div class="k-bar"></div>
+        <div class="k-ticks"><span id="k-near">near</span><span id="k-mid"></span><span id="k-far">far</span></div>
+      </div>
       <div id="radar">
         <svg viewBox="-50 -50 100 100">
           <circle class="ring" r="48"/>
@@ -399,6 +420,7 @@ PAGE = """<!doctype html>
       </form>
     </div>
   </div>
+<script src="/static/three.min.js"></script>
 <script>
 const rows = document.getElementById('rows');
 const logEl = document.getElementById('log');
@@ -604,29 +626,152 @@ const radarPingEls = []; // {el, ts, angle, dist}
 let radarRange = null;   // [minCm, maxCm] of active pings
 let radarSession = null; // {samples, startTs, lastAngle, dist}
 
-// ── distance beam: line from top-center toward the middle, length ∝ distance ──
-const distBeam = document.getElementById('dist-beam');
+// ── distance readout (numeric) — the old beam line is gone; distance now
+//    lives in the 3D ring overlay below. ──────────────────────────────────
 const distReadout = document.getElementById('dist-readout');
-const DIST_REF_CM = 150;   // beam reaches the vertical center (viewBox y=50) at this range
-const DIST_BEAM_TTL_MS = 2500;
+const DIST_READOUT_TTL_MS = 2500;
 let lastDistTs = 0;
 function updateDist(cm) {
-  const depth = Math.max(0, Math.min(1, cm / DIST_REF_CM)) * 50;  // 0 (top) … 50 (center)
-  distBeam.setAttribute('y2', depth.toFixed(1));
-  distBeam.style.display = 'inline';   // override the CSS display:none
-  distReadout.style.top = depth.toFixed(1) + '%';
   distReadout.textContent = cm.toFixed(0) + ' cm';
   distReadout.classList.add('show');
   lastDistTs = performance.now();
 }
-function distBeamTick() {
-  if (lastDistTs && performance.now() - lastDistTs > DIST_BEAM_TTL_MS) {
-    distBeam.style.display = 'none';
-    distReadout.classList.remove('show');
-    lastDistTs = 0;
+setInterval(() => {
+  if (lastDistTs && performance.now() - lastDistTs > DIST_READOUT_TTL_MS) {
+    distReadout.classList.remove('show'); lastDistTs = 0;
   }
-}
-setInterval(distBeamTick, 200);
+}, 200);
+
+// ── 3D surface ring overlay (replaces the old distance beam) ───────────────
+// Each sonar ping becomes a translucent vertical plane on a WORLD-ANCHORED
+// ring: azimuth = absolute gyro heading, radius ∝ distance. The virtual
+// camera's yaw tracks the live heading, so spinning the robot sweeps the
+// viewport through the accumulated ring — surfaces stay put in the world.
+// Planes accumulate one-per-yaw-bucket (latest wins) and fade out over TTL.
+const Ring3D = (() => {
+  const canvas = document.getElementById('ring3d');
+  if (!canvas || !window.THREE) {
+    if (!window.THREE) console.warn('three.js not loaded — 3D sonar ring disabled');
+    return { addPing() {}, clear() {} };
+  }
+  // --- tunables ---
+  const CAM_HFOV_DEG = 66;    // ~OV2640 horizontal FOV; tweak to align with feed
+  const WORLD_PER_CM = 1/50;  // 150 cm → 3 world units
+  const CM_MIN = 8, CM_MAX = 220;
+  const ANG_STEP_DEG = 6;     // one plane per ~6° of yaw (bucket size)
+  // Planes hug the BOTTOM of the frame: their vertical center and height are
+  // fractions of the frustum half-extent at each plane's depth, so every plane
+  // projects to the same low on-screen band regardless of distance.
+  const BAND_CENTER_FRAC = -0.62; // 0 = horizon, -1 = bottom edge of frame
+  const BAND_HEIGHT_FRAC = 0.55;  // band height as a fraction of the half-extent
+  const TTL_MS = 6000;        // fade-out lifetime
+  const BASE_OPACITY = 0.42;
+  const D2R = Math.PI / 180;
+  let vHalfRad = 0.5;         // vertical half-FOV (rad), kept current by resize()
+
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  const group = new THREE.Group();   // all ping planes; rotates with heading
+  scene.add(group);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
+  camera.position.set(0, 0, 0);
+
+  function resize() {
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+    renderer.setPixelRatio(window.devicePixelRatio || 1);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    // derive vertical FOV from the desired horizontal FOV + current aspect
+    const vfov = 2 * Math.atan(Math.tan(CAM_HFOV_DEG * D2R / 2) / camera.aspect);
+    vHalfRad = vfov / 2;
+    camera.fov = vfov / D2R;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  const buckets = new Map();   // yaw-bucket → mesh (latest ping wins)
+  let headingRad = 0, targetHeadingRad = 0, haveHeading = false;
+
+  function distColor(cm) {
+    // red (near) → green (far), matching the on-screen key gradient
+    const t = (Math.min(CM_MAX, Math.max(CM_MIN, cm)) - CM_MIN) / (CM_MAX - CM_MIN);
+    return new THREE.Color().setHSL(t * (120 / 360), 0.85, 0.5);
+  }
+
+  function makePlane(azRad, radius, cm) {
+    const halfExtent = radius * Math.tan(vHalfRad);          // world y at frame edge
+    const halfW = radius * Math.tan(ANG_STEP_DEG * D2R / 2); // tile the ring
+    const geo = new THREE.PlaneGeometry(
+      Math.max(0.05, halfW * 2), Math.max(0.03, BAND_HEIGHT_FRAC * halfExtent));
+    const mat = new THREE.MeshBasicMaterial({
+      color: distColor(cm), transparent: true, opacity: BASE_OPACITY,
+      side: THREE.DoubleSide, depthWrite: false,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    const cy = BAND_CENTER_FRAC * halfExtent;   // drop the band toward the bottom
+    m.position.set(radius * Math.sin(azRad), cy, -radius * Math.cos(azRad));
+    m.rotation.y = -azRad;   // stand tangent to the ring (normal points inward)
+    return m;
+  }
+
+  function addPing(angleDeg, cm) {
+    if (angleDeg == null || cm == null) return;
+    const clamped = Math.min(CM_MAX, Math.max(CM_MIN, cm));
+    const radius = clamped * WORLD_PER_CM;
+    const azRad = angleDeg * D2R;
+    const key = Math.round(angleDeg / ANG_STEP_DEG);
+    const prev = buckets.get(key);
+    if (prev) { group.remove(prev); prev.geometry.dispose(); prev.material.dispose(); }
+    const m = makePlane(azRad, radius, clamped);
+    m.userData.ts = performance.now();
+    group.add(m);
+    buckets.set(key, m);
+    targetHeadingRad = azRad;   // camera yaw tracks the latest heading
+    haveHeading = true;
+  }
+
+  function clear() {
+    for (const m of buckets.values()) {
+      group.remove(m); m.geometry.dispose(); m.material.dispose();
+    }
+    buckets.clear();
+  }
+
+  function frame() {
+    requestAnimationFrame(frame);
+    const now = performance.now();
+    for (const [key, m] of buckets) {         // fade + GC
+      const age = now - m.userData.ts;
+      if (age >= TTL_MS) {
+        group.remove(m); m.geometry.dispose(); m.material.dispose(); buckets.delete(key);
+      } else {
+        m.material.opacity = BASE_OPACITY * (1 - age / TTL_MS);
+      }
+    }
+    // smooth the camera yaw toward the latest heading; rotating the group by
+    // +heading maps a plane at azimuth a to on-screen bearing (a − heading),
+    // so the newest ping sits dead ahead and the rest wrap around.
+    if (haveHeading) headingRad += (targetHeadingRad - headingRad) * 0.15;
+    group.rotation.y = headingRad;
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(frame);
+
+  // On-screen key labels — keep them in sync with the actual distance bounds.
+  const kNear = document.getElementById('k-near');
+  const kMid  = document.getElementById('k-mid');
+  const kFar  = document.getElementById('k-far');
+  if (kNear) kNear.textContent = CM_MIN + 'cm';
+  if (kMid)  kMid.textContent  = Math.round((CM_MIN + CM_MAX) / 2) + 'cm';
+  if (kFar)  kFar.textContent  = CM_MAX + '+cm';
+
+  return { addPing, clear };
+})();
+function ring3dAddPing(angle, cm) { Ring3D.addPing(angle, cm); }
+function ring3dClear() { Ring3D.clear(); }
 
 function radarProject(angleDeg, r) {
   const a = (angleDeg - 90) * Math.PI / 180; // 0° = forward (up)
@@ -979,6 +1124,9 @@ document.querySelectorAll('.cdrv').forEach(btn => {
 const _heldHead = new Set();  // entries: 'pan+','pan-','tilt+','tilt-'
 
 async function _sendHead(axis, dir) {
+  // Pan is physically reversed on this build — swap left/right so the arrow keys
+  // and d-pad match the head's real motion. Tilt and stop ('0') are unchanged.
+  if (axis === 'pan' && dir !== '0') dir = (dir === '+') ? '-' : '+';
   try {
     const r = await fetch('/head', {
       method:'POST', headers:{'content-type':'application/json'},
@@ -1104,12 +1252,14 @@ es.onmessage = (e) => {
   if (evt.kind === 'sonar_start') {
     radarPings.innerHTML = '';
     radarPingEls.length = 0;
+    ring3dClear();
     radarSession = {samples: 0, startTs: performance.now(),
                     lastAngle: null, dist: null};
     sonarStatus.textContent = 'scanning';
   } else if (evt.kind === 'sonar_ping' && evt.angle != null && evt.dist_cm != null) {
     radarAddPing(evt.angle, evt.dist_cm);
     updateDist(evt.dist_cm);
+    ring3dAddPing(evt.angle, evt.dist_cm);
     if (radarSession) {
       radarSession.samples += 1;
       radarSession.lastAngle = evt.angle.toFixed(0);
@@ -1198,6 +1348,13 @@ function _selectionInLog() {
 }
 </script>
 </body></html>"""
+
+
+@app.get("/static/three.min.js")
+def _three_js() -> FileResponse:
+    """Vendored three.js (r128 global build) — served locally so the 3D sonar
+    ring overlay works with no external CDN dependency (robot may be offline)."""
+    return FileResponse(STATIC_DIR / "three.min.js", media_type="text/javascript")
 
 
 @app.get("/", response_class=HTMLResponse)
