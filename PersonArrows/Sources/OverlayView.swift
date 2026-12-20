@@ -3,31 +3,48 @@ import SwiftUI
 struct OverlayView: View {
     @ObservedObject var cam: CameraManager
 
+    static let CROSS_GAIN: Double = 2.0
+    static let CROSS_SIGN_X: Double = 1
+    static let CROSS_SIGN_Y: Double = 1
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
+                reticle(size)
                 ForEach(cam.people) { p in
                     boxView(p, Self.viewRect(p, size, cam.imageAspect, cam.isFront))
                 }
                 VStack {
-                    HStack(alignment: .top) {
-                        gyroHUD
-                        Spacer()
-                        bubbleLevel
-                    }
+                    HStack { gyroHUD; Spacer() }
                     Spacer()
                     descriptionPanel
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 50)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 90)
+                .padding(.bottom, 95)
             }
             .animation(.easeOut(duration: 0.14), value: cam.people)
         }
         .allowsHitTesting(false)
         .ignoresSafeArea()
+    }
+
+    private func reticle(_ size: CGSize) -> some View {
+        let maxX = size.width * 0.45
+        let maxY = size.height * 0.45
+        let nx = max(-1, min(1, cam.gx * Self.CROSS_GAIN)) * Self.CROSS_SIGN_X
+        let ny = max(-1, min(1, cam.gz * Self.CROSS_GAIN)) * Self.CROSS_SIGN_Y
+        let ox = CGFloat(nx) * maxX
+        let oy = CGFloat(ny) * maxY
+        let col = Color.green.opacity(0.65)
+        return ZStack {
+            Rectangle().fill(col).frame(width: size.width, height: 1.5)
+                .position(x: size.width / 2, y: size.height / 2 + oy)
+            Rectangle().fill(col).frame(width: 1.5, height: size.height)
+                .position(x: size.width / 2 + ox, y: size.height / 2)
+        }
     }
 
     @ViewBuilder private func boxView(_ p: PersonBox, _ rect: CGRect) -> some View {
@@ -44,24 +61,15 @@ struct OverlayView: View {
     }
 
     private var gyroHUD: some View {
-        let d = 180.0 / Double.pi
-        return Text("roll " + String(format: "%.0f", cam.roll * d)
-                    + "  pitch " + String(format: "%.0f", cam.pitch * d)
-                    + "  yaw " + String(format: "%.0f", cam.yaw * d))
-            .font(.caption2.monospaced()).foregroundColor(.white)
-            .padding(8).background(.black.opacity(0.45)).cornerRadius(8)
-    }
-
-    private var bubbleLevel: some View {
-        let k: CGFloat = 26
-        let dx = max(-28, min(28, CGFloat(cam.roll) * k))
-        let dy = max(-28, min(28, CGFloat(cam.pitch) * k))
-        return ZStack {
-            Circle().stroke(.white.opacity(0.6), lineWidth: 1.5).frame(width: 66, height: 66)
-            Circle().stroke(.white.opacity(0.25), lineWidth: 1).frame(width: 22, height: 22)
-            Circle().fill(.green).frame(width: 12, height: 12).offset(x: dx, y: dy)
+        VStack(alignment: .leading, spacing: 2) {
+            Text("roll " + String(format: "%.0f", cam.rollDeg)
+                 + "  pitch " + String(format: "%.0f", cam.pitchDeg)
+                 + "  yaw " + String(format: "%.0f", cam.yawDeg))
+            Text("brightness " + String(format: "%.1f", cam.brightness)
+                 + "   torch " + cam.torchSetting.rawValue)
         }
-        .padding(8).background(.black.opacity(0.35)).clipShape(Circle())
+        .font(.caption2.monospaced()).foregroundColor(.white)
+        .padding(8).background(.black.opacity(0.45)).cornerRadius(8)
     }
 
     private var descriptionPanel: some View {
