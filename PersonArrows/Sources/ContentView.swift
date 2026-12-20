@@ -2,13 +2,25 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var cam = CameraManager()
+    @State private var savedBrightness: CGFloat = 0.5
 
     var body: some View {
         ZStack {
             CameraPreview(session: cam.session).ignoresSafeArea()
             OverlayView(cam: cam)
+            if cam.screenLight > 0 {
+                // Front camera: the screen is the light. Wide white frame + white wash,
+                // with display brightness forced to max.
+                ZStack {
+                    Color.white.opacity(0.55 * cam.screenLight)
+                    Rectangle().strokeBorder(Color.white, lineWidth: 110)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
             VStack {
                 Spacer()
+                fovControl
                 HStack(spacing: 14) {
                     Spacer()
                     Button {
@@ -39,5 +51,27 @@ struct ContentView: View {
         }
         .onAppear { cam.start() }
         .onDisappear { cam.stop() }
+        .onChange(of: cam.screenLight > 0) { on in
+            if on { savedBrightness = UIScreen.main.brightness; UIScreen.main.brightness = 1.0 }
+            else { UIScreen.main.brightness = savedBrightness }
+        }
+    }
+
+    /// FOV used by the grid / world mapping. Tune until the grid stays glued to the room.
+    private var fovControl: some View {
+        HStack(spacing: 8) {
+            Text("FOV " + String(format: "%.0f", cam.fovDeg) + "°")
+                .font(.caption.monospaced()).foregroundColor(.white)
+                .frame(width: 68, alignment: .leading)
+            Slider(value: Binding(get: { cam.fovDeg },
+                                  set: { cam.fovUserDeg = $0 }),
+                   in: 30...120, step: 1)
+            Button(cam.fovUserDeg > 0 ? "AUTO" : "auto") { cam.fovUserDeg = 0 }
+                .font(.caption2.bold())
+                .foregroundColor(cam.fovUserDeg > 0 ? .yellow : .white.opacity(0.5))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.black.opacity(0.45)).cornerRadius(10)
+        .padding(.horizontal, 12)
     }
 }

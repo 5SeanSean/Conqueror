@@ -1,17 +1,18 @@
 import SwiftUI
+import simd
 
 struct OverlayView: View {
     @ObservedObject var cam: CameraManager
 
-    static let CROSS_GAIN: Double = 2.0
-    static let CROSS_SIGN_X: Double = 1
-    static let CROSS_SIGN_Y: Double = 1
+    static let GRID_STEP_DEG: Double = 10
+    static let GRID_OPACITY: Double = 0.18
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
-                reticle(size)
+                grid(size)
+                centerMark(size)
                 ForEach(cam.people) { p in
                     boxView(p, Self.viewRect(p, size, cam.imageAspect, cam.isFront))
                 }
@@ -23,7 +24,7 @@ struct OverlayView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 50)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 95)
+                .padding(.bottom, 140)
             }
             .animation(.easeOut(duration: 0.14), value: cam.people)
         }
@@ -31,40 +32,90 @@ struct OverlayView: View {
         .ignoresSafeArea()
     }
 
-    private func reticle(_ size: CGSize) -> some View {
-        let maxX = size.width * 0.45
-        let maxY = size.height * 0.45
-        let nx = max(-1, min(1, cam.gx * Self.CROSS_GAIN)) * Self.CROSS_SIGN_X
-        let ny = max(-1, min(1, cam.gz * Self.CROSS_GAIN)) * Self.CROSS_SIGN_Y
-        let ox = CGFloat(nx) * maxX
-        let oy = CGFloat(ny) * maxY
-        let col = Color.green.opacity(0.65)
+    // MARK: - World-locked grid (both axes: heading + elevation, roll-correct)
+
+    private func grid(_ size: CGSize) -> some View {
+        let m = cam.model
+        let aspect = cam.imageAspect
+        let front = cam.isFront
+        return Canvas { ctx, sz in
+            func toView(_ w: SIMD3<Double>) -> CGPoint? {
+                guard let p = m.image(w) else { return nil }
+                return Self.imageToView(p, sz, aspect, front)
+            }
+            func dir(_ elevDeg: Double, _ headDeg: Double) -> SIMD3<Double> {
+                let e = elevDeg * .pi / 180, h = headDeg * .pi / 180
+                return SIMD3(cos(e) * cos(h), cos(e) * sin(h), sin(e))
+            }
+            func stroke(_ pts: [SIMD3<Double>], _ color: Color, _ width: CGFloat) {
+                var path = Path()
+                var penDown = false
+                for w in pts {
+                    if let p = toView(w), abs(p.x) < sz.width * 4, abs(p.y) < sz.height * 4 {
+                        if penDown { path.addLine(to: p) } else { path.move(to: p); penDown = true }
+                    } else { penDown = false }
+                }
+                ctx.stroke(path, with: .color(color), lineWidth: width)
+            }
+            let step = Self.GRID_STEP_DEG
+            let line = Color.white.opacity(Self.GRID_OPACITY)
+            // Elevation lines (horizontal-ish)
+            for e in stride(from: -80.0, through: 80.0, by: step) {
+                let pts = stride(from: 0.0, through: 360.0, by: 3.0).map { dir(e, $0) }
+                if e == 0 { stroke(pts, Color.green.opacity(0.55), 1.5) } else { stroke(pts, line, 1) }
+            }
+            // Heading lines (vertical-ish)
+            for h in stride(from: 0.0, to: 360.0, by: step) {
+                let pts = stride(from: -85.0, through: 85.0, by: 3.0).map { dir($0, h) }
+                stroke(pts, line, 1)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func centerMark(_ size: CGSize) -> some View {
+        let c = CGPoint(x: size.width / 2, y: size.height / 2)
         return ZStack {
-            Rectangle().fill(col).frame(width: size.width, height: 1.5)
-                .position(x: size.width / 2, y: size.height / 2 + oy)
-            Rectangle().fill(col).frame(width: 1.5, height: size.height)
-                .position(x: size.width / 2 + ox, y: size.height / 2)
+            Rectangle().fill(Color.green.opacity(0.8)).frame(width: 24, height: 1.5)
+            Rectangle().fill(Color.green.opacity(0.8)).frame(width: 1.5, height: 24)
+        }
+        .position(c)
+    }
+
+    // MARK: - Boxes
+
+    @ViewBuilder private func boxView(_ p: PersonBox, _ rect: CGRect) -> some View {
+        let isHead = p.kind == .head
+        let c: Color = p.held ? .yellow : (isHead ? .cyan : .green)
+        RoundedRectangle(cornerRadius: isHead ? 6 : 10)
+            .stroke(c, lineWidth: isHead ? 2 : 3)
+            .frame(width: max(0, rect.width), height: max(0, rect.height))
+            .position(x: rect.midX, y: rect.midY)
+        if isHead {
+            Text("head ~" + String(format: "%.1f", p.distance) + " m")
+                .font(.system(size: 9, weight: .bold)).foregroundColor(.black)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .background(c).cornerRadius(4)
+                .position(x: rect.midX, y: rect.maxY + 9)
+        } else {
+            Text("~" + String(format: "%.1f", p.distance) + " m")
+                .font(.caption).bold().foregroundColor(.black)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(c).cornerRadius(6)
+                .position(x: rect.midX, y: max(14, rect.minY - 12))
         }
     }
 
-    @ViewBuilder private func boxView(_ p: PersonBox, _ rect: CGRect) -> some View {
-        let c = p.held ? Color.yellow : Color.green
-        RoundedRectangle(cornerRadius: 10)
-            .stroke(c, lineWidth: 3)
-            .frame(width: max(0, rect.width), height: max(0, rect.height))
-            .position(x: rect.midX, y: rect.midY)
-        Text("~" + String(format: "%.1f", p.distance) + " m")
-            .font(.caption).bold().foregroundColor(.black)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(c).cornerRadius(6)
-            .position(x: rect.midX, y: max(14, rect.minY - 12))
-    }
+    // MARK: - HUD
 
     private var gyroHUD: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("roll " + String(format: "%.0f", cam.rollDeg)
-                 + "  pitch " + String(format: "%.0f", cam.pitchDeg)
-                 + "  yaw " + String(format: "%.0f", cam.yawDeg))
+        let fwd = cam.model.world(u: 0.5, v: 0.5)
+        let heading = atan2(fwd.y, fwd.x) * 180 / .pi
+        let elev = asin(max(-1, min(1, fwd.z))) * 180 / .pi
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("hdg " + String(format: "%.0f", heading)
+                 + "  elev " + String(format: "%.0f", elev)
+                 + "  roll " + String(format: "%.0f", cam.rollDeg))
             Text("brightness " + String(format: "%.1f", cam.brightness)
                  + "   torch " + cam.torchSetting.rawValue)
         }
@@ -73,10 +124,13 @@ struct OverlayView: View {
     }
 
     private var descriptionPanel: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(String(cam.people.count) + (cam.people.count == 1 ? " person" : " people"))
+        let bodies = cam.people.filter { $0.kind == .body }
+        let headCount = cam.people.filter { $0.kind == .head }.count
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(String(bodies.count) + (bodies.count == 1 ? " person" : " people")
+                 + ", " + String(headCount) + (headCount == 1 ? " head" : " heads"))
                 .font(.subheadline).bold().foregroundColor(.white)
-            ForEach(cam.people) { p in
+            ForEach(bodies) { p in
                 Text("- " + Self.positionWord(p, cam.isFront) + ", ~"
                      + String(format: "%.1f", p.distance) + " m, " + p.posture)
                     .font(.caption).foregroundColor(.white.opacity(0.9))
@@ -92,22 +146,29 @@ struct OverlayView: View {
         if x < 0.33 { return "left" } else if x > 0.66 { return "right" } else { return "center" }
     }
 
-    static func viewRect(_ p: PersonBox, _ size: CGSize, _ imageAspect: CGFloat, _ isFront: Bool) -> CGRect {
+    // MARK: - Image -> view mapping (aspect fill)
+
+    private static func displayFrame(_ size: CGSize, _ imageAspect: CGFloat) -> (w: CGFloat, h: CGFloat, ox: CGFloat, oy: CGFloat) {
         let viewAspect = size.width / size.height
-        var dispW: CGFloat, dispH: CGFloat, offX: CGFloat, offY: CGFloat
         if viewAspect > imageAspect {
-            dispW = size.width; dispH = size.width / imageAspect
-            offX = 0; offY = (size.height - dispH) / 2
+            let h = size.width / imageAspect
+            return (size.width, h, 0, (size.height - h) / 2)
         } else {
-            dispH = size.height; dispW = size.height * imageAspect
-            offY = 0; offX = (size.width - dispW) / 2
+            let w = size.height * imageAspect
+            return (w, size.height, (size.width - w) / 2, 0)
         }
-        var cx = p.cx
-        if isFront { cx = 1 - cx }
-        let centerX = offX + cx * dispW
-        let centerY = offY + p.cy * dispH
-        let w = p.w * dispW
-        let h = p.h * dispH
-        return CGRect(x: centerX - w / 2, y: centerY - h / 2, width: w, height: h)
+    }
+
+    static func imageToView(_ p: CGPoint, _ size: CGSize, _ imageAspect: CGFloat, _ isFront: Bool) -> CGPoint {
+        let d = displayFrame(size, imageAspect)
+        let x = isFront ? 1 - p.x : p.x
+        return CGPoint(x: d.ox + x * d.w, y: d.oy + p.y * d.h)
+    }
+
+    static func viewRect(_ p: PersonBox, _ size: CGSize, _ imageAspect: CGFloat, _ isFront: Bool) -> CGRect {
+        let d = displayFrame(size, imageAspect)
+        let c = imageToView(CGPoint(x: p.cx, y: p.cy), size, imageAspect, isFront)
+        let w = p.w * d.w, h = p.h * d.h
+        return CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
     }
 }
