@@ -9,8 +9,20 @@ struct ContentView: View {
             OverlayView(cam: cam)
             VStack {
                 Spacer()
-                HStack {
+                HStack(spacing: 14) {
                     Spacer()
+                    Button {
+                        cam.cycleTorch()
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "bolt.fill").font(.title3)
+                            Text(cam.torchSetting.rawValue).font(.caption2).bold()
+                        }
+                        .padding(12)
+                        .background(.black.opacity(0.5))
+                        .foregroundColor(.white)
+                        .clipShape(Circle())
+                    }
                     Button {
                         cam.switchCamera()
                     } label: {
