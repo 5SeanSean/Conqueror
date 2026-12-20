@@ -6,20 +6,11 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             CameraPreview(session: cam.session).ignoresSafeArea()
-            OverlayView(people: cam.people).ignoresSafeArea()
-
+            OverlayView(cam: cam)
             VStack {
                 Spacer()
                 HStack {
-                    Text("\(cam.people.count) " + (cam.people.count == 1 ? "person" : "people"))
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.black.opacity(0.5))
-                        .clipShape(Capsule())
-
                     Spacer()
-
                     Button {
                         cam.switchCamera()
                     } label: {
