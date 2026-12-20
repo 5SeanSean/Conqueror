@@ -1,7 +1,10 @@
 import AVFoundation
 import Vision
 import CoreMotion
+import ImageIO
 import SwiftUI
+
+enum TorchSetting: String { case auto = "AUTO", on = "ON", off = "OFF" }
 
 /// One person as drawn: normalized 0..1, TOP-LEFT origin, image space.
 struct PersonBox: Identifiable, Equatable {
@@ -20,19 +23,28 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     @Published var people: [PersonBox] = []
     @Published var isFront = false
     @Published var imageAspect: CGFloat = 9.0 / 16.0
-    @Published var roll: Double = 0
-    @Published var pitch: Double = 0
-    @Published var yaw: Double = 0
+    @Published var gx: Double = 0
+    @Published var gz: Double = 0
+    @Published var rollDeg: Double = 0
+    @Published var pitchDeg: Double = 0
+    @Published var yawDeg: Double = 0
+    @Published var brightness: Double = 0
+    @Published var torchSetting: TorchSetting = .auto
 
-    static let SMOOTHING: CGFloat = 0.35
-    static let HOLD_SECONDS: Double = 0.6
-    static let MATCH_DIST: CGFloat = 0.18
+    static let SMOOTHING: CGFloat = 0.30
+    static let HOLD_SECONDS: Double = 1.2
+    static let MATCH_DIST: CGFloat = 0.25
     static let DISTANCE_K: Double = 1.5
     static let GYRO_GAIN: CGFloat = 1.0
     static let GYRO_SIGN_X: CGFloat = 1
     static let GYRO_SIGN_Y: CGFloat = 1
     static let H_FOV: CGFloat = 1.2
     static let V_FOV: CGFloat = 1.0
+    static let ON_BELOW: Double = 0.0
+    static let OFF_ABOVE: Double = 2.0
+    static let LEVEL_THRESH: Double = 1.0
+    static let LEVEL_RANGE: Double = 4.0
+    static let MIN_LEVEL: Float = 0.1
 
     let session = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -46,6 +58,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var lastYaw: Double = 0
     private var lastPitch: Double = 0
     private var haveLastAtt = false
+
+    private var smoothB: Double = 0
+    private var haveB = false
+    private var torchOn = false
+    private var lastTorchUpdate = Date.distantPast
+    private var lastKnownB: Double = 0
 
     private final class Track {
         let id = UUID()
@@ -75,12 +93,16 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
 
     func stop() {
-        sessionQueue.async { if self.session.isRunning { self.session.stopRunning() } }
+        sessionQueue.async {
+            if self.session.isRunning { self.session.stopRunning() }
+            self.setTorch(on: false, level: 1)
+        }
         motion.stopDeviceMotionUpdates()
     }
 
     func switchCamera() {
         sessionQueue.async {
+            self.setTorch(on: false, level: 1)
             self.useFront.toggle()
             self.session.beginConfiguration()
             self.addInput(front: self.useFront)
@@ -90,13 +112,27 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
 
+    func cycleTorch() {
+        let next: TorchSetting = torchSetting == .auto ? .on : (torchSetting == .on ? .off : .auto)
+        torchSetting = next
+        sessionQueue.async {
+            self.lastTorchUpdate = .distantPast
+            self.applyTorch(self.lastKnownB, setting: next)
+        }
+    }
+
     private func startMotion() {
         guard motion.isDeviceMotionAvailable else { return }
         motion.deviceMotionUpdateInterval = 1.0 / 60.0
         motion.startDeviceMotionUpdates(to: .main) { [weak self] dm, _ in
             guard let self = self, let dm = dm else { return }
             let att = dm.attitude
-            self.roll = att.roll; self.pitch = att.pitch; self.yaw = att.yaw
+            let deg = 180.0 / Double.pi
+            self.gx = dm.gravity.x
+            self.gz = dm.gravity.z
+            self.rollDeg = att.roll * deg
+            self.pitchDeg = att.pitch * deg
+            self.yawDeg = att.yaw * deg
             if self.haveLastAtt && CameraManager.GYRO_GAIN > 0 {
                 let dYaw = att.yaw - self.lastYaw
                 let dPitch = att.pitch - self.lastPitch
@@ -148,10 +184,60 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             let results = (request.results as? [VNDetectedObjectObservation]) ?? []
             for obs in results { raws.append(obs.boundingBox) }
         } catch { }
+        if let b = Self.readBrightness(sampleBuffer) { onBrightness(b) }
         DispatchQueue.main.async {
             self.imageAspect = aspect
             self.updateTracks(raws)
         }
+    }
+
+    private static func readBrightness(_ sb: CMSampleBuffer) -> Double? {
+        guard let md = CMCopyDictionaryOfAttachments(allocator: kCFAllocatorDefault, target: sb, attachmentMode: kCMAttachmentMode_ShouldPropagate) as? [CFString: Any],
+              let exif = md[kCGImagePropertyExifDictionary] as? [CFString: Any],
+              let b = exif[kCGImagePropertyExifBrightnessValue] as? Double else { return nil }
+        return b
+    }
+
+    private func onBrightness(_ b: Double) {
+        if haveB { smoothB += (b - smoothB) * 0.1 } else { smoothB = b; haveB = true }
+        let sb = smoothB
+        DispatchQueue.main.async { self.brightness = sb }
+        let setting = torchSetting
+        sessionQueue.async { self.applyTorch(sb, setting: setting) }
+    }
+
+    private func applyTorch(_ sb: Double, setting: TorchSetting) {
+        lastKnownB = sb
+        guard Date().timeIntervalSince(lastTorchUpdate) > 0.3 else { return }
+        lastTorchUpdate = Date()
+        guard !useFront, let dev = currentInput?.device, dev.hasTorch, dev.isTorchAvailable else { return }
+        var desiredOn = false
+        var level: Float = 1.0
+        switch setting {
+        case .off: desiredOn = false
+        case .on: desiredOn = true; level = 1.0
+        case .auto:
+            desiredOn = torchOn ? (sb < CameraManager.OFF_ABOVE) : (sb < CameraManager.ON_BELOW)
+            if desiredOn {
+                let l = (CameraManager.LEVEL_THRESH - sb) / CameraManager.LEVEL_RANGE
+                level = Float(max(Double(CameraManager.MIN_LEVEL), min(1.0, l)))
+            }
+        }
+        setTorch(on: desiredOn, level: level)
+    }
+
+    private func setTorch(on: Bool, level: Float) {
+        guard let dev = currentInput?.device, dev.hasTorch else { return }
+        do {
+            try dev.lockForConfiguration()
+            if on {
+                if level >= 1.0 { dev.torchMode = .on } else { try? dev.setTorchModeOn(level: level) }
+            } else {
+                dev.torchMode = .off
+            }
+            dev.unlockForConfiguration()
+            torchOn = on
+        } catch { }
     }
 
     private func updateTracks(_ raws: [CGRect]) {
@@ -193,7 +279,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             let posture = ratio > 1.6 ? "upright" : (ratio > 1.0 ? "partial" : "close")
             return PersonBox(id: t.id, cx: t.cx, cy: t.cy, w: t.w, h: t.h,
                              distance: dist, posture: posture,
-                             held: now.timeIntervalSince(t.lastSeen) > 0.08)
+                             held: now.timeIntervalSince(t.lastSeen) > 0.2)
         }
     }
 }
