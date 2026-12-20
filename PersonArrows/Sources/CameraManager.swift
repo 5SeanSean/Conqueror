@@ -59,18 +59,29 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     @Published var rollDeg: Double = 0
     @Published var brightness: Double = 0
     @Published var torchSetting: TorchSetting = .auto
-    @Published var fovLongDeg: Double = 65               // measured FOV across the image's long side
-    /// User-set FOV (degrees, long side) used by the grid and world mapping. 0 = use measured.
-    @Published var fovUserDeg: Double = UserDefaults.standard.double(forKey: "fovUserDeg") {
-        didSet { UserDefaults.standard.set(fovUserDeg, forKey: "fovUserDeg") }
+    /// Actual camera FOV across the image's long side, after zoom.
+    @Published var fovLongDeg: Double = 65
+    /// Range the FOV slider can reach on the current camera (max = widest lens, min = max zoom).
+    @Published var fovMinDeg: Double = 20
+    @Published var fovMaxDeg: Double = 65
+    /// User-chosen FOV in degrees (sets the real camera zoom). 0 = default 1x lens.
+    @Published var fovUserDeg: Double = UserDefaults.standard.double(forKey: "fovZoomDeg") {
+        didSet { UserDefaults.standard.set(fovUserDeg, forKey: "fovZoomDeg") }
     }
     /// Front-camera "flash": 0 = off, else 0..1 strength of the white screen light.
     @Published var screenLight: Double = 0
-    var fovDeg: Double { fovUserDeg > 0 ? fovUserDeg : fovLongDeg }
+    var fovDeg: Double { fovLongDeg }
+
+    /// Set the real camera FOV (degrees, long side) by zooming. 0 = default 1x lens.
+    func setFov(_ deg: Double) {
+        fovUserDeg = deg
+        sessionQueue.async { self.applyZoom(deg) }
+    }
 
     // Tracking
     static let SMOOTHING: CGFloat = 0.30
     static let HOLD_SECONDS: Double = 1.2
+    static let HEAD_HOLD_SECONDS: Double = 0.3
     static let MATCH_FRAC: CGFloat = 0.6      // match gate = this * box height
     static let HELD_GATE_MULT: CGFloat = 1.5  // held tracks get a wider gate
     static let DEDUPE_IOU: CGFloat = 0.2      // held box overlapping a live one is dropped
@@ -84,6 +95,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     static let LEVEL_RANGE: Double = 4.0
     static let MIN_LEVEL: Float = 0.1
     static let SCREEN_MIN_LEVEL: Double = 0.6   // weakest front screen light when on
+    // Zoom / FOV
+    static let MAX_ZOOM: Double = 8.0
+    static let FOV_SCALE: Double = 1.0           // calibrate if grid scale is off at every zoom
 
     let session = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -102,9 +116,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var lastTorchUpdate = Date.distantPast
     private var lastKnownB: Double = 0
     private var screenOn = false
-    /// The back camera owns the LED (only used while the back camera is active).
-    private lazy var torchDevice: AVCaptureDevice? =
-        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+    /// The LED, only while the back camera is the active input.
+    private var torchDevice: AVCaptureDevice? {
+        guard !useFront, let d = currentInput?.device, d.hasTorch else { return nil }
+        return d
+    }
 
     private final class Track {
         let id = UUID()
@@ -157,11 +173,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
 
     func switchCamera() {
+        let fov = fovUserDeg
         sessionQueue.async {
+            self.setTorch(on: false, level: 1)
             self.useFront.toggle()
             self.session.beginConfiguration()
             self.addInput(front: self.useFront)
             self.session.commitConfiguration()
+            self.applyZoom(fov)
             let f = self.useFront
             self.lastTorchUpdate = .distantPast
             self.applyTorch(self.lastKnownB, setting: self.torchSetting)
@@ -231,17 +250,47 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         session.commitConfiguration()
         configured = true
+        applyZoom(UserDefaults.standard.double(forKey: "fovZoomDeg"))
     }
 
     private func addInput(front: Bool) {
         if let ci = currentInput { session.removeInput(ci) }
-        let pos: AVCaptureDevice.Position = front ? .front : .back
-        guard let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos) ?? AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: dev), session.canAddInput(input) else { return }
+        // Back: the dual-wide virtual camera can zoom out to the 0.5x ultra-wide
+        // and switches lenses automatically. Front: the single wide camera.
+        var dev: AVCaptureDevice? = nil
+        if !front { dev = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) }
+        if dev == nil { dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: front ? .front : .back) }
+        guard let d = dev ?? AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: d), session.canAddInput(input) else { return }
         session.addInput(input)
         currentInput = input
-        let fov = Double(dev.activeFormat.videoFieldOfView)
-        if fov > 10 { DispatchQueue.main.async { self.fovLongDeg = fov } }
+    }
+
+    /// Zoom the active camera so its long-side FOV is `deg` (0 = default 1x lens),
+    /// then publish the real FOV and the reachable range. Runs on sessionQueue.
+    private func applyZoom(_ deg: Double) {
+        guard let dev = currentInput?.device else { return }
+        let base = Double(dev.activeFormat.videoFieldOfView) * CameraManager.FOV_SCALE
+        guard base > 10 else { return }
+        let tanB = tan(base * .pi / 360)
+        let minZ = Double(dev.minAvailableVideoZoomFactor)
+        let maxZ = max(minZ, min(Double(dev.maxAvailableVideoZoomFactor), CameraManager.MAX_ZOOM))
+        // Zoom factor where the virtual device switches to the regular wide lens = "1x".
+        let oneX = dev.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 1.0
+        var z = deg > 0 ? tanB / tan(deg * .pi / 360) : oneX
+        z = max(minZ, min(maxZ, z))
+        do {
+            try dev.lockForConfiguration()
+            dev.videoZoomFactor = CGFloat(z)
+            dev.unlockForConfiguration()
+        } catch { }
+        func fovAt(_ zz: Double) -> Double { 2 * atan(tanB / zz) * 180 / .pi }
+        let now = fovAt(z), wide = fovAt(minZ), narrow = fovAt(maxZ)
+        DispatchQueue.main.async {
+            self.fovLongDeg = now
+            self.fovMaxDeg = wide
+            self.fovMinDeg = narrow
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -255,9 +304,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         do {
             try handler.perform([bodyRequest, faceRequest, poseRequest])
             bodies = (bodyRequest.results ?? []).map { Self.topLeft($0.boundingBox) }
-            heads = Self.headBoxes(faces: faceRequest.results ?? [],
-                                   poses: poseRequest.results ?? [],
-                                   aspect: aspect)
+            let faceHeads = Self.faceHeads(faceRequest.results ?? [])
+            let poseHeads = Self.poseHeads(poseRequest.results ?? [], aspect: aspect)
+            heads = Self.assignHeads(bodies: bodies, faces: faceHeads, poses: poseHeads)
         } catch { }
         if let b = Self.readBrightness(sampleBuffer) { onBrightness(b) }
         DispatchQueue.main.async {
@@ -271,16 +320,54 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
     }
 
-    /// Head boxes: expanded face rectangles first, then heads estimated from
-    /// body-pose keypoints (works for side/back views) where no face was found.
-    private static func headBoxes(faces: [VNFaceObservation], poses: [VNHumanBodyPoseObservation], aspect: CGFloat) -> [CGRect] {
-        var out: [CGRect] = []
-        for f in faces {
+    /// Face rectangles expanded to cover the whole head.
+    private static func faceHeads(_ faces: [VNFaceObservation]) -> [CGRect] {
+        faces.map { f in
             let r = topLeft(f.boundingBox)
             let hh = r.height * 1.5
             let hw = r.width * 1.25
-            out.append(CGRect(x: r.midX - hw / 2, y: r.midY - r.height * 0.15 - hh / 2, width: hw, height: hh))
+            return CGRect(x: r.midX - hw / 2, y: r.midY - r.height * 0.15 - hh / 2, width: hw, height: hh)
         }
+    }
+
+    /// One head per body: the face (preferred) or pose head nearest the top-center
+    /// of each body. Faces with no body are kept only if they don't overlap a kept head.
+    /// Pose heads with no body are dropped.
+    private static func assignHeads(bodies: [CGRect], faces: [CGRect], poses: [CGRect]) -> [CGRect] {
+        var out: [CGRect] = []
+        var usedF = Set<Int>(), usedP = Set<Int>()
+        func overlapsKept(_ r: CGRect) -> Bool {
+            let c = CGPoint(x: r.midX, y: r.midY)
+            return out.contains { $0.contains(c) || iou($0, r) > 0.1 }
+        }
+        func best(_ cands: [CGRect], _ used: Set<Int>, _ b: CGRect) -> Int? {
+            let zone = CGRect(x: b.minX - b.width * 0.1, y: b.minY - b.height * 0.1,
+                              width: b.width * 1.2, height: b.height * 0.6)
+            let target = CGPoint(x: b.midX, y: b.minY + b.height * 0.12)
+            var bi: Int? = nil
+            var bd = CGFloat.greatestFiniteMagnitude
+            for (i, r) in cands.enumerated() where !used.contains(i) {
+                let c = CGPoint(x: r.midX, y: r.midY)
+                guard zone.contains(c), !overlapsKept(r) else { continue }
+                let d = hypot(c.x - target.x, c.y - target.y)
+                if d < bd { bd = d; bi = i }
+            }
+            return bi
+        }
+        // Smaller bodies first so a person nested inside a bigger box keeps their own head.
+        for b in bodies.sorted(by: { $0.width * $0.height < $1.width * $1.height }) {
+            if let i = best(faces, usedF, b) { usedF.insert(i); out.append(faces[i]) }
+            else if let i = best(poses, usedP, b) { usedP.insert(i); out.append(poses[i]) }
+        }
+        for (i, f) in faces.enumerated() where !usedF.contains(i) && !overlapsKept(f) {
+            out.append(f)
+        }
+        return out
+    }
+
+    /// Heads estimated from body-pose keypoints (works for side/back views).
+    private static func poseHeads(_ poses: [VNHumanBodyPoseObservation], aspect: CGFloat) -> [CGRect] {
+        var out: [CGRect] = []
         for p in poses {
             guard let pts = try? p.recognizedPoints(.all) else { continue }
             func pt(_ j: VNHumanBodyPoseObservation.JointName) -> CGPoint? {
@@ -305,7 +392,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             guard hh > 0.01 else { continue }
             let hw = hh * 0.8 / aspect   // back to width-normalized units
             let r = CGRect(x: c.x - hw / 2, y: c.y - hh / 2, width: hw, height: hh)
-            if !out.contains(where: { $0.contains(c) }) { out.append(r) }
+            out.append(r)
         }
         return out
     }
@@ -390,7 +477,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                                      || l.rect.contains(CGPoint(x: t.cx, y: t.cy)))
             }
         }
-        tracks.removeAll { now.timeIntervalSince($0.lastSeen) > CameraManager.HOLD_SECONDS }
+        tracks.removeAll {
+            let hold = $0.kind == .head ? CameraManager.HEAD_HOLD_SECONDS : CameraManager.HOLD_SECONDS
+            return now.timeIntervalSince($0.lastSeen) > hold
+        }
         publish()
     }
 

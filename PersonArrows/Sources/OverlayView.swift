@@ -24,7 +24,7 @@ struct OverlayView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 50)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 140)
+                .padding(.bottom, 200)
             }
             .animation(.easeOut(duration: 0.14), value: cam.people)
         }

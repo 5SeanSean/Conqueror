@@ -57,16 +57,19 @@ struct ContentView: View {
         }
     }
 
-    /// FOV used by the grid / world mapping. Tune until the grid stays glued to the room.
+    /// Real camera FOV (zoom). Left = narrow/zoomed in, right = widest lens.
     private var fovControl: some View {
-        HStack(spacing: 8) {
-            Text("FOV " + String(format: "%.0f", cam.fovDeg) + "°")
+        let lo: Double = cam.fovMinDeg
+        let hi: Double = max(cam.fovMaxDeg, lo + 1)
+        let label: String = String(format: "FOV %.0f°", cam.fovDeg)
+        return HStack(spacing: 8) {
+            Text(label)
                 .font(.caption.monospaced()).foregroundColor(.white)
                 .frame(width: 68, alignment: .leading)
-            Slider(value: Binding(get: { cam.fovDeg },
-                                  set: { cam.fovUserDeg = $0 }),
-                   in: 30...120, step: 1)
-            Button(cam.fovUserDeg > 0 ? "AUTO" : "auto") { cam.fovUserDeg = 0 }
+            Slider(value: Binding(get: { cam.fovUserDeg > 0 ? cam.fovUserDeg : cam.fovDeg },
+                                  set: { cam.setFov($0) }),
+                   in: lo...hi, step: 1)
+            Button("1x") { cam.setFov(0) }
                 .font(.caption2.bold())
                 .foregroundColor(cam.fovUserDeg > 0 ? .yellow : .white.opacity(0.5))
         }
