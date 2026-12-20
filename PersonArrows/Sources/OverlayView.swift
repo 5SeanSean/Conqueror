@@ -148,8 +148,8 @@ struct OverlayView: View {
     }
 
     static func positionWord(_ p: PersonBox, _ isFront: Bool) -> String {
-        var x = p.cx
-        if isFront { x = 1 - x }
+        let x = p.cx
+        // Front-camera coords are already mirrored to match the preview.
         if x < 0.33 { return "left" } else if x > 0.66 { return "right" } else { return "center" }
     }
 
@@ -168,7 +168,7 @@ struct OverlayView: View {
 
     static func imageToView(_ p: CGPoint, _ size: CGSize, _ imageAspect: CGFloat, _ isFront: Bool) -> CGPoint {
         let d = displayFrame(size, imageAspect)
-        let x = isFront ? 1 - p.x : p.x
+        let x = p.x   // front coords already mirrored by .leftMirrored
         return CGPoint(x: d.ox + x * d.w, y: d.oy + p.y * d.h)
     }
 

@@ -31,11 +31,11 @@ struct CameraModel {
     var aspect: Double     // image width / height (portrait, < 1)
     var front: Bool
 
-    /// Normalized image point (top-left origin) -> unit world direction.
+    /// Normalized image point (top-left origin; front camera = mirrored, as displayed) -> unit world direction.
     func world(u: Double, v: Double) -> SIMD3<Double> {
         let xh = (u - 0.5) * aspect
         let yh = v - 0.5
-        let d = front ? SIMD3(-xh, -yh, f) : SIMD3(xh, -yh, -f)
+        let d = front ? SIMD3(xh, -yh, f) : SIMD3(xh, -yh, -f)
         return simd_normalize(R.transpose * d)
     }
 
@@ -44,7 +44,7 @@ struct CameraModel {
         let d = R * w
         let depth = front ? d.z : -d.z
         guard depth > 0.05 else { return nil }
-        let xh = (front ? -d.x : d.x) * f / depth
+        let xh = d.x * f / depth
         let yh = -d.y * f / depth
         return CGPoint(x: xh / aspect + 0.5, y: yh + 0.5)
     }
