@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 
 /// One detected person, as needed to draw an arrow.
