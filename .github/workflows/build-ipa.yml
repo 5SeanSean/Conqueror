@@ -1,0 +1,29 @@
+name: Build unsigned IPA
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: PersonArrows
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build unsigned archive
+        run: xcodebuild -project PersonArrows.xcodeproj -scheme PersonArrows -configuration Release -sdk iphoneos -archivePath "$RUNNER_TEMP/PersonArrows.xcarchive" archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package .ipa
+        run: |
+          APP_DIR="$RUNNER_TEMP/PersonArrows.xcarchive/Products/Applications"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_DIR/PersonArrows.app" "$RUNNER_TEMP/Payload/"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cd "$RUNNER_TEMP" && zip -r "$GITHUB_WORKSPACE/out/PersonArrows-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PersonArrows-unsigned-ipa
+          path: out/PersonArrows-unsigned.ipa
