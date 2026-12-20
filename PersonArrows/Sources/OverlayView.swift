@@ -112,12 +112,11 @@ struct OverlayView: View {
         let fwd = cam.model.world(u: 0.5, v: 0.5)
         let heading = atan2(fwd.y, fwd.x) * 180 / .pi
         let elev = asin(max(-1, min(1, fwd.z))) * 180 / .pi
+        let line1: String = String(format: "hdg %.0f  elev %.0f  roll %.0f", heading, elev, cam.rollDeg)
+        let line2: String = String(format: "brightness %.1f   torch ", cam.brightness) + cam.torchSetting.rawValue
         return VStack(alignment: .leading, spacing: 2) {
-            Text("hdg " + String(format: "%.0f", heading)
-                 + "  elev " + String(format: "%.0f", elev)
-                 + "  roll " + String(format: "%.0f", cam.rollDeg))
-            Text("brightness " + String(format: "%.1f", cam.brightness)
-                 + "   torch " + cam.torchSetting.rawValue)
+            Text(line1)
+            Text(line2)
         }
         .font(.caption2.monospaced()).foregroundColor(.white)
         .padding(8).background(.black.opacity(0.45)).cornerRadius(8)
@@ -126,18 +125,26 @@ struct OverlayView: View {
     private var descriptionPanel: some View {
         let bodies = cam.people.filter { $0.kind == .body }
         let headCount = cam.people.filter { $0.kind == .head }.count
+        let personWord: String = bodies.count == 1 ? "person" : "people"
+        let headWord: String = headCount == 1 ? "head" : "heads"
+        let title: String = "\(bodies.count) \(personWord), \(headCount) \(headWord)"
+        let front = cam.isFront
         return VStack(alignment: .leading, spacing: 3) {
-            Text(String(bodies.count) + (bodies.count == 1 ? " person" : " people")
-                 + ", " + String(headCount) + (headCount == 1 ? " head" : " heads"))
+            Text(title)
                 .font(.subheadline).bold().foregroundColor(.white)
             ForEach(bodies) { p in
-                Text("- " + Self.positionWord(p, cam.isFront) + ", ~"
-                     + String(format: "%.1f", p.distance) + " m, " + p.posture)
+                Text(Self.describe(p, front))
                     .font(.caption).foregroundColor(.white.opacity(0.9))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10).background(.black.opacity(0.45)).cornerRadius(10)
+    }
+
+    static func describe(_ p: PersonBox, _ isFront: Bool) -> String {
+        let pos: String = positionWord(p, isFront)
+        let d: String = String(format: "%.1f", p.distance)
+        return "- \(pos), ~\(d) m, \(p.posture)"
     }
 
     static func positionWord(_ p: PersonBox, _ isFront: Bool) -> String {
