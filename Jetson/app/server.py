@@ -23,7 +23,7 @@ class Robot:
         self.tracker, self.motion = Tracker(), Motion(cfg)
         self.drive = drive or Drive(cfg["serial_port"], cfg["tilt_deg"])
         self.mem, self.vlm = Memory(config.DATA / "memory.db"), VLM(cfg)
-        self.brain = Brain(cfg, self.mem, Faces(), self.vlm, self.motion, self.get_frame, self.say, self.drive.distance)
+        self.brain = Brain(cfg, self.mem, Faces(), self.vlm, self.motion, self.get_frame, self.say, self.drive.distance, self.flip)
         self.body, self.tasks, self.fov = None, set(), 40.0
         self.warming = None
         self.by_cable, self.cable_note = False, ""
@@ -73,6 +73,7 @@ class Robot:
             people = [p for p in map(clean, (m.get("people") or [])[:40]) if p]
             if isinstance(m.get("fov"), (int, float)) and 5 < m["fov"] < 130:
                 self.fov = float(m["fov"])
+            self.motion.front_camera = m.get("front") is True
             self.brain.on_people(self.tracker.update(people, time.monotonic()))
         elif kind == "speech":
             self.hear(m.get("text", ""))
@@ -112,6 +113,14 @@ class Robot:
         if self.phone:
             await self.send(self.phone, {"type": "video", "on": bool(self.uis)})
 
+    async def flip(self):
+        """Switch the phone to its other camera. Whatever was being tracked is out of view, so stop."""
+        if not self.phone:
+            return False
+        self.stop()
+        await self.send(self.phone, {"type": "flip"})
+        return True
+
     def stop(self):
         self.brain.stop()
         self.drive.set(self.motion.pan, None)
@@ -122,6 +131,8 @@ class Robot:
             self.stop()
         elif kind == "speech":
             self.hear(m.get("text", ""))
+        elif kind == "flip":
+            self.spawn(self.flip())
         elif kind in ("track", "follow"):
             self.brain.epoch += 1
             self.spawn(self.brain.move(kind, int(m["id"])))
@@ -205,7 +216,7 @@ class Robot:
 
     def state(self):
         b = self.brain
-        return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
+        return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "front": self.motion.front_camera, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
                 "reason": self.motion.reason, "pan": round(self.motion.pan), "body": self.body[0] if self.body else None,
                 "distance": self.drive.distance(), "driving_on": self.cfg["allow_driving"],

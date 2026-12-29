@@ -54,6 +54,7 @@ struct ContentView: View {
         }
         .onAppear {
             cam.link = link
+            link.onFlip = { cam.switchCamera() }
             try? RobotAudio.configure(mic: false)
             voice.attach(link)
             cam.start()

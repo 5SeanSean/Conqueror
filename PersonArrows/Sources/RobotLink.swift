@@ -36,6 +36,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     /// Called when the robot says something, so the mic can listen for an answer.
     var onSay: (() -> Void)?
+    /// Called when the hub asks for the other camera.
+    var onFlip: (() -> Void)?
 
     static let PEOPLE_HZ = 15.0
     static let VIDEO_HZ = 10.0
@@ -179,6 +181,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         case "video": videoOn = m["on"] as? Bool ?? false
         case "request_frame":
             if let id = m["id"] as? Int { frameRequests.append(id) }
+        case "flip": onFlip?()
         case "say":
             if let t = m["text"] as? String { say(t) }
         default: break
@@ -211,12 +214,12 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     }
 
     /// Called for every analyzed camera frame, with the boxes found in that frame.
-    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double) {
+    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool) {
         guard isConnected else { return }
         let now = Date()
         if now.timeIntervalSince(lastPeople) >= 1 / RobotLink.PEOPLE_HZ - 0.01 {
             lastPeople = now
-            send(["type": "people", "fov": hfov, "people": people.map { $0.json }])
+            send(["type": "people", "fov": hfov, "front": front, "people": people.map { $0.json }])
         }
         let live = people.filter { !$0.held }.map { $0.json }
         guard !encoding else { return }

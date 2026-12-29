@@ -117,14 +117,14 @@ class Tank:
 
 
 class Phone:
-    def __init__(self, img): self.img, self.people, self.said, self.live, self.video = img, [], [], True, False
+    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front = img, [], [], True, False, False
     async def run(self, http, port):
         self.ws = await http.ws_connect(f"http://127.0.0.1:{port}/phone")
         await self.ws.send_json({"token": "t"})
         await asyncio.gather(self.push(), self.read())
     async def push(self):
         while not self.ws.closed:
-            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40})
+            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "front": self.front})
             if self.video:
                 h = json.dumps({"people": self.people}).encode()
                 await self.ws.send_bytes(struct.pack(">I", len(h)) + h + cv2.imencode(".jpg", self.img)[1].tobytes())
@@ -134,6 +134,7 @@ class Phone:
             d = json.loads(m.data)
             if d["type"] == "say": self.said.append(d["text"])
             if d["type"] == "video": self.video = d["on"]
+            if d["type"] == "flip": self.front = not self.front
             if d["type"] == "request_frame":
                 j = cv2.imencode(".jpg", self.img)[1]
                 await self.ws.send_json({"type": "frame", "id": d["id"], "people": self.people, "jpeg": base64.b64encode(j).decode()})
@@ -251,6 +252,13 @@ def test_end_to_end(tmp_path, monkeypatch):
             assert cv2.imdecode(np.frombuffer(m.data[4 + n:], np.uint8), 1).shape == face.shape
             await ui.send_json({"type": "follow", "id": vid["people"][0]["id"]})
             assert await until(lambda: ard.moving() == 3)
+            # flip from the hub: stops, switches, and won't drive "towards" someone behind it
+            await ui.send_json({"type": "flip"})
+            assert await until(lambda: ph.front and bot.motion.front_camera and ard.moving() is None) and bot.motion.mode == "idle"
+            await ui.send_json({"type": "follow", "id": bot.brain.visible()[0]["id"]})
+            assert await until(lambda: "backwards" in bot.motion.reason) and ard.moving() is None
+            await ph.ask("flip the camera", "Switching"); assert await until(lambda: not bot.motion.front_camera)
+            await ui.send_json({"type": "follow", "id": bot.brain.visible()[0]["id"]}); assert await until(lambda: ard.moving() == 3)
             # phone goes quiet -> stops
             ph.live = False; t = time.monotonic()
             assert await until(lambda: ard.moving() is None); stale_ms = (time.monotonic() - t) * 1000

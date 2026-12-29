@@ -38,10 +38,10 @@ Phone sends JSON text:
     {"type":"frame","id":7,"jpeg":"<base64>","people":[...]}              reply to request_frame
 
 and live video as binary: 4-byte big-endian length, that many bytes of JSON `{"people":[...]}`, then a JPEG.
-`fov` is the horizontal field of view in degrees. `held` means the phone is guessing after losing sight.
+`front` in the people message says the front camera is in use. `fov` is the horizontal field of view in degrees. `held` means the phone is guessing after losing sight.
 An optional `label` ("chair") lists other objects.
 
-Jetson sends `{"type":"say","text":"..."}`, `{"type":"request_frame","id":7}` and `{"type":"video","on":true}`.
+Jetson sends `{"type":"say","text":"..."}`, `{"type":"request_frame","id":7}` `{"type":"video","on":true}` and `{"type":"flip"}` (use the other camera).
 **By cable:** plug the iPhone into the Jetson, tap Trust, and open the app. The Jetson finds it through `usbmuxd` and
 connects to port 8766 inside the phone. It's the same protocol, with no token, and it takes over from Wi-Fi.
 

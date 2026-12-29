@@ -13,6 +13,7 @@ class Motion:
         self.centering, self.last_at, self.manual = False, 0.0, None
         self.spin_until = self.spin_next = 0.0
         self.spin_dir = "left"
+        self.front_camera = False                       # which phone camera is in use
 
     def set(self, mode, target=None):
         self.mode, self.target, self.reason, self.manual, self.centering = mode, target, "", None, True
@@ -83,6 +84,8 @@ class Motion:
             return self.pan, (self.spin_dir, c["spin_power"])
         if self.mode == self.FOLLOW and not p.get("held") and abs(off) < 10 and c["follow_height"] - p["h"] > 0.05:
             self.reason = self.blocked(distance_cm)
+            if self.front_camera != (c["forward_camera"] == "front"):
+                self.reason = "I'm looking through the camera that faces backwards"      # forward would be away from them
             if not self.reason:
                 return self.pan, ("forward", c["forward_power"])
         return self.pan, None

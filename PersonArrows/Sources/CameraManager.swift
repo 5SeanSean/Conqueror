@@ -332,7 +332,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.imageAspect = aspect
             self.updateTracks(bodies: bodies, heads: heads, objects: objects)
-            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg)
+            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg, front: front)
         }
     }
 

@@ -15,6 +15,7 @@ DEFAULTS = {
     "invert_pan": False,              # flip if the head turns away from people
     "tilt_deg": 135,                  # sent with every pan command; 135 is where the firmware parks it
     "pan_gain": 0.5, "pan_speed_dps": 60,
+    "forward_camera": "back",         # which phone camera faces the way the tank drives
     "spin_power": 150,                # 0-255; the firmware never spins below 140
     "forward_power": 100,
     "max_drive_s": 2.0,               # longest single "go forward"

@@ -21,7 +21,7 @@ def clean_name(s):
 
 
 class Brain:
-    def __init__(self, cfg, memory, faces, vlm, motion, get_frame, say, distance=lambda: None, http=None):
+    def __init__(self, cfg, memory, faces, vlm, motion, get_frame, say, distance=lambda: None, flip=None, http=None):
         self.cfg, self.mem, self.faces, self.vlm, self.motion = cfg, memory, faces, vlm, motion
         self.get_frame, self.say, self.distance, self.http = get_frame, say, distance, http
         self.people, self.people_at = [], 0.0
@@ -30,6 +30,7 @@ class Brain:
         self.first_seen = {}
         self.pending = None       # (question kind, data, expires)
         self.epoch = 0            # goes up on every command, so late AI answers can't move the robot
+        self.flip = flip          # switches the phone's camera
         self.log = []             # recent conversation
         self.thinking = False
 
@@ -103,6 +104,8 @@ class Brain:
         m = re.match(r"remember (?:that )?(.+)", raw, re.I)
         if m and m[1].lower() not in ("me", "my face"):
             return await self.save_fact(m[1])
+        if re.fullmatch(r"(flip|switch|change|swap|turn around)( to)?( the| your)?( other)? (camera|cam|cameras)( around)?", low):
+            return await self.speak("Switching cameras." if self.flip and await self.flip() else "The phone isn't connected.")
         if low in ("remember me", "remember my face"):
             self.ask("name")
             return await self.speak("Sure. What's your name?")

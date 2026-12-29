@@ -7,7 +7,7 @@ h1{font-size:22px;margin:0}h2{font-size:16px;margin:18px 0 6px}
 button,input{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:inherit}
 #stop{background:#c62828;color:#fff;border:0;font-weight:700;font-size:20px;padding:14px 32px}
 main{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:0 24px}@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
-.feeds{display:grid;grid-template-columns:1fr 1fr;gap:10px}figure{margin:0}figcaption{font-size:14px;opacity:.75}
+.feeds{display:grid;grid-template-columns:1fr 1fr;gap:10px}figure{margin:0}figcaption{font-size:14px;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px}figcaption button{padding:4px 10px}
 canvas{display:block;width:100%;aspect-ratio:9/16;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}dt{opacity:.7}dd{margin:0;overflow-wrap:anywhere}
 #log{height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px}#log p{margin:0 0 6px}
@@ -15,7 +15,7 @@ form{display:flex;gap:8px;margin-top:8px}form input{flex:1;min-width:0}
 ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}li span{flex:1}li button{padding:4px 10px}
 </style><header><div><h1 id="title">Robot</h1><span id="conn" role="status">Connecting…</span></div><button id="stop">STOP</button></header>
 <form id="login" hidden><input id="token" type="password" placeholder="Token (run: robot token)" autocomplete="off"><button>Connect</button></form>
-<main><section><div class="feeds"><figure><canvas id="raw" width="360" height="640"></canvas><figcaption>Live camera</figcaption></figure>
+<main><section><div class="feeds"><figure><canvas id="raw" width="360" height="640"></canvas><figcaption>Live camera <button id="flip" disabled>Flip camera</button></figcaption></figure>
 <figure><canvas id="boxed" width="360" height="640"></canvas><figcaption>What it detects</figcaption></figure></div>
 <h2>In view</h2><ul id="view"></ul>
 <h2>Scene</h2><label><input type="checkbox" id="describe"> Describe what it sees every few seconds</label><p id="scene"></p></section>
@@ -38,14 +38,14 @@ async function frame(buf){if(drawing)return;drawing=true;try{const n=new DataVie
 function changed(k,v){const s=JSON.stringify(v);if(last[k]===s)return false;last[k]=s;return true}
 function list(id,items,label,btns,empty){if(!changed(id,items))return;$(id).replaceChildren(...(items.length?items.map(x=>{const li=document.createElement('li');li.append(el('span',label(x)),...btns.map(([t,f])=>{const b=el('button',t);b.onclick=()=>f(x);return b}));return li}):[el('li',empty)]))}
 const forget=(kind,label)=>['Forget',x=>confirm('Forget "'+label(x)+'"?')&&send({type:kind,id:x.id})];
-function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-Fi'):'not connected'+(s.cable_note?': '+s.cable_note:''),Tank:s.arduino,Driving:s.driving_on?'on':'off (head only)','Vision model':s.vlm+(s.thinking?' (thinking)':''),'Face models':s.faces?'ready':'not installed',Doing:s.mode+(s.target!=null?' #'+s.target:'')+(s.body?', moving '+s.body:'')+(s.reason?': '+s.reason:''),Head:s.pan?Math.abs(s.pan)+'° '+(s.pan>0?'right':'left'):'forward',Distance:s.distance==null?'no reading':s.distance+' cm'};
+function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-Fi')+', '+(s.front?'front':'back')+' camera':'not connected'+(s.cable_note?': '+s.cable_note:''),Tank:s.arduino,Driving:s.driving_on?'on':'off (head only)','Vision model':s.vlm+(s.thinking?' (thinking)':''),'Face models':s.faces?'ready':'not installed',Doing:s.mode+(s.target!=null?' #'+s.target:'')+(s.body?', moving '+s.body:'')+(s.reason?': '+s.reason:''),Head:s.pan?Math.abs(s.pan)+'° '+(s.pan>0?'right':'left'):'forward',Distance:s.distance==null?'no reading':s.distance+' cm'};
  if(changed('st',rows))$('status').replaceChildren(...Object.entries(rows).flatMap(([k,v])=>[el('dt',k),el('dd',v)]));
  if(changed('log',s.log)){$('log').replaceChildren(...s.log.map(([a,t])=>el('p',(a==='user'?'You: ':'Robot: ')+t)));$('log').scrollTop=1e6}
  list('view',s.people.map(p=>({id:p.id,n:p.name||p.label,on:p.id===s.target})),p=>p.n+' #'+p.id+(p.on?' ('+s.mode+')':''),[['Track',p=>send({type:'track',id:p.id})],['Follow',p=>send({type:'follow',id:p.id})]],s.phone?'Nothing in view':'Phone not connected');
  const kn=p=>p.name+' ('+p.samples+' face samples)',ft=f=>f.text;list('known',s.known,kn,[forget('forget_person',kn)],'Nobody yet');list('facts',s.facts,ft,[forget('forget_fact',ft)],'Nothing yet');
- $('describe').checked=s.describing;$('scene').textContent=s.scene;
+ $('flip').disabled=!s.phone;$('describe').checked=s.describing;$('scene').textContent=s.scene;
  if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}boxes($('boxed'),s.people,s.target)}}
-$('stop').onclick=()=>send({type:'stop'});$('describe').onchange=e=>send({type:'describe',on:e.target.checked});
+$('flip').onclick=()=>send({type:'flip'});$('stop').onclick=()=>send({type:'stop'});$('describe').onchange=e=>send({type:'describe',on:e.target.checked});
 $('login').onsubmit=e=>{e.preventDefault();token=$('token').value.trim();connect()};
 $('talk').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t)send({type:'speech',text:t});$('text').value=''};connect();
 </script></html>
