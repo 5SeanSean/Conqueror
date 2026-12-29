@@ -268,7 +268,10 @@ class Robot:
 def make_app(robot):
     app = web.Application()
     page = Path(__file__).with_name("dashboard.html")
-    app.router.add_get("/", lambda r: web.FileResponse(page))
+
+    async def hub(req):               # always check for a newer page, or updates stay hidden behind the browser's copy
+        return web.FileResponse(page, headers={"Cache-Control": "no-cache"})
+    app.router.add_get("/", hub)
     app.router.add_get("/phone", robot.socket)
     app.router.add_get("/ui", robot.socket)
 

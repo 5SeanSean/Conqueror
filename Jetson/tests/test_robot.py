@@ -244,6 +244,8 @@ def test_end_to_end(tmp_path, monkeypatch):
 
             # dashboard: live video only while someone watches, follow button works
             assert ph.video is False
+            async with http.get(f"http://127.0.0.1:{port}/") as r:
+                assert r.headers["Cache-Control"] == "no-cache" and "Flip camera" in await r.text()
             ui = await http.ws_connect(f"http://127.0.0.1:{port}/ui"); await ui.send_json({"token": "t"}); vid = None
             async for m in ui:
                 if m.type == aiohttp.WSMsgType.BINARY:
