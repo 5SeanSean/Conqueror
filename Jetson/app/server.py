@@ -78,6 +78,8 @@ class Robot:
             self.hear(m.get("text", ""))
         elif kind == "stop":
             self.stop()
+        elif kind == "log":
+            log.info("phone: %s", str(m.get("text", ""))[:200].replace("\n", " "))
         elif kind == "frame":
             fut = self.waiting.get(m.get("id"))
             if fut and not fut.done():

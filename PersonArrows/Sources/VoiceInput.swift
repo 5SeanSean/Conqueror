@@ -31,6 +31,8 @@ final class VoiceInput: NSObject, ObservableObject {
     private var stopSent = false
     private var starting = false
     private var watchdog: Timer?
+    private var lastSound = Date()          // when the mic last delivered audio
+    private var restarts = 0
 
     func attach(_ link: RobotLink) {
         self.link = link
@@ -80,7 +82,9 @@ final class VoiceInput: NSObject, ObservableObject {
             input.removeTap(onBus: 0)
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 self?.request?.append(buffer)
+                self?.lastSound = Date()
             }
+            lastSound = Date()
             engine.prepare()
             try engine.start()
             on = true
@@ -95,9 +99,12 @@ final class VoiceInput: NSObject, ObservableObject {
     /// iOS can halt the mic by itself: a call, Siri, or the sound route changing. Bring it back.
     private func watch() {
         watchdog?.invalidate()
-        watchdog = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            guard let self = self, self.on, !self.engine.isRunning,
-                  UIApplication.shared.applicationState == .active else { return }
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self, self.on, UIApplication.shared.applicationState == .active else { return }
+            let deaf = Date().timeIntervalSince(self.lastSound) > 1.5
+            guard !self.engine.isRunning || deaf else { return }
+            self.restarts += 1
+            self.link?.note("mic restarted, \(self.restarts) so far (engine running: \(self.engine.isRunning))")
             self.begin()
         }
     }
@@ -135,6 +142,9 @@ final class VoiceInput: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 guard let self = self, self.on, mine == self.round else { return }
                 if let text = result?.bestTranscription.formattedString, !text.isEmpty { self.heard(text) }
+                if let e = error as NSError?, e.code != 1110 {      // 1110 is just "no speech heard"
+                    self.link?.note("speech recognition: \(e.domain) \(e.code)")
+                }
                 if error != nil || result?.isFinal == true {
                     self.round += 1
                     if !self.hearing.isEmpty, self.link?.speaking != true {      // don't lose what was just said

@@ -46,6 +46,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     private var socket: URLSessionWebSocketTask?
     private var wanted = false
     private var asked = 0
+    private var toSay = 0               // replies queued or being spoken
+    private var quiet: Timer?
     private var videoOn = false
     private var frameRequests: [Int] = []
     private var encoding = false
@@ -276,17 +278,40 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         waiting = false
         speaking = true
         if !micOn { try? RobotAudio.configure(mic: false) }
+        toSay += 1
         voice.speak(AVSpeechUtterance(string: text))
+        // Safety net: if iOS never reports the end, notice that it has gone quiet.
+        var silent = 0
+        quiet?.invalidate()
+        quiet = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
+            guard let self = self, self.speaking else { t.invalidate(); return }
+            silent = self.voice.isSpeaking ? 0 : silent + 1
+            if silent >= 3 {
+                self.note("speech ended without a report")
+                self.toSay = 0
+                self.doneSpeaking()
+            }
+        }
     }
 
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished(s) }
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished(s) }
+    /// A line for the Jetson's log, so problems on the phone can be seen there.
+    func note(_ text: String) { if isConnected { send(["type": "log", "text": text]) } }
 
-    private func finished(_ s: AVSpeechSynthesizer) {
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished() }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished() }
+
+    /// Counts replies instead of asking the synthesizer, which can still say "speaking" at this moment.
+    private func finished() {
         DispatchQueue.main.async {
-            guard !s.isSpeaking else { return }
-            self.speaking = false
-            self.onSay?()
+            self.toSay = max(0, self.toSay - 1)
+            if self.toSay == 0 { self.doneSpeaking() }
         }
+    }
+
+    private func doneSpeaking() {
+        guard speaking else { return }
+        speaking = false
+        quiet?.invalidate()
+        onSay?()
     }
 }

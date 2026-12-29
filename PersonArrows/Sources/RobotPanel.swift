@@ -30,6 +30,11 @@ struct RobotBar: View {
                     }
                 }
             }
+            if link.isConnected {
+                Text(state).font(.caption).bold().foregroundColor(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(state == "Listening" ? Color.green.opacity(0.7) : Color.black.opacity(0.55)).cornerRadius(8)
+            }
             if !caption.isEmpty {
                 Text(caption).font(.caption).foregroundColor(.white)
                     .padding(8).background(.black.opacity(0.55)).cornerRadius(8)
@@ -40,12 +45,16 @@ struct RobotBar: View {
         .onChange(of: link.isConnected) { voice.connection($0) }
     }
 
+    private var state: String {
+        if link.speaking { return "Speaking" }
+        if link.waiting { return "Thinking..." }
+        return voice.on ? "Listening" : "Mic off"
+    }
+
     private var caption: String {
         if !voice.problem.isEmpty { return voice.problem }
         if voice.on && !voice.hearing.isEmpty { return "You: " + voice.hearing }
-        if link.waiting { return "Thinking..." }
-        if !link.lastSaid.isEmpty { return "Robot: " + link.lastSaid }
-        return voice.on ? "Listening. Just talk." : ""
+        return link.lastSaid.isEmpty ? "" : "Robot: " + link.lastSaid
     }
 
     private var label: String {
