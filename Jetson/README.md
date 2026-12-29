@@ -1,0 +1,47 @@
+# Robot
+
+Runs on the Jetson and starts at boot. Everything it learns is in `data/` and stays on the Jetson.
+
+    ./install.sh              # basics: people memory, simple commands, motors, dashboard
+    ./install.sh --with-vlm   # also installs Ollama and the vision model
+    robot status              # dashboard address and token
+
+Other commands: `robot start | stop | restart | logs | config | backup`, and `robot token NEWTOKEN` to change the token.
+
+## Updating
+`robot update` gets the newest `Jetson/` folder from the Conqueror repo, restarts, and goes back to the old version if
+the new one doesn't start. `data/` (token, faces, memory) and `models/` are never touched. First time, or on a new Jetson:
+
+    curl -fsSL https://raw.githubusercontent.com/5SeanSean/Conqueror/robot-link/Jetson/update.sh | bash
+
+## Say or type
+track me · follow me · go forward · turn left · stop · this is Sam · who is this · track Sam · no, that's Alex ·
+remember that the fridge is in the kitchen · forget Sam · who do you know.
+Anything else goes to the vision model, e.g. "look at the person wearing blue".
+
+## The tank
+Plug the Uno into the Jetson by USB, with the shield's switch on the upload side so the camera board isn't on the
+same serial line. It uses the firmware in `ConquerorCar_Driver_20210104` as it is: nothing to flash.
+Only the head moves at first. If it turns away from people, set `"invert_pan": true` with `robot config`.
+When the tracks are ready to move, set `"allow_driving": true`. Try it with the tracks off the ground first.
+
+## Phone protocol (WebSocket, ws://JETSON:8765/phone)
+Phone sends JSON text:
+
+    {"token": "..."}                                                      first message
+    {"type":"people","fov":40,"people":[{"id":3,"cx":0.5,"cy":0.5,"w":0.2,"h":0.6,"held":false}]}
+    {"type":"speech","text":"look at me"}
+    {"type":"stop"}
+    {"type":"frame","id":7,"jpeg":"<base64>","people":[...]}              reply to request_frame
+
+and live video as binary: 4-byte big-endian length, that many bytes of JSON `{"people":[...]}`, then a JPEG.
+`fov` is the horizontal field of view in degrees. `held` means the phone is guessing after losing sight.
+An optional `label` ("chair") lists other objects.
+
+Jetson sends `{"type":"say","text":"..."}`, `{"type":"request_frame","id":7}` and `{"type":"video","on":true}`.
+Coordinates are 0-1 of the upright image, origin **top left** (Apple Vision uses bottom left, so flip y).
+cx, cy is the box centre. An integer `"id"` per person is optional; without it the Jetson tracks people itself.
+The token and pictures travel unencrypted, so use this on a network you trust.
+
+Tests: `.venv/bin/pip install pytest scikit-image && .venv/bin/python -m pytest -q tests`
+Face models: YuNet and SFace from OpenCV Zoo.

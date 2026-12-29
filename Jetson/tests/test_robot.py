@@ -1,0 +1,258 @@
+"""End-to-end checks: fake phone + fake Arduino + stand-in vision model. Run: .venv/bin/python -m pytest -q tests"""
+import asyncio, base64, json, os, pty, struct, sys, threading, time, tty
+from pathlib import Path
+import aiohttp, cv2, numpy as np, pytest
+from aiohttp import web
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import config
+from app.brain import clean_name
+from app.memory import Memory
+from app.motion import Motion
+from app.track import Tracker
+from app.vlm import check
+
+
+def cfg(**k):
+    return {**config.DEFAULTS, "token": "t", **k}
+
+
+def P(id, cx, h=0.5):
+    return {"id": id, "cx": cx, "cy": 0.5, "w": 0.2, "h": h}
+
+
+# ---- motion
+def run(m, people, n=30, fov=40, cm=200, t0=100.0, live=True):
+    out = []
+    for i in range(n):
+        t = t0 + i * 0.1
+        ps = people(m) if callable(people) else people
+        out.append(m.step(t, ps, t if live else 0, fov, cm))
+    return out
+
+def test_head_centres_on_target_and_settles():
+    m = Motion(cfg()); m.set("track", 1); world = 25                      # target 25 degrees to the right
+    out = run(m, lambda m: [P(1, 0.5 + (world - m.pan) / 40)])
+    assert abs(m.pan - world) < 3 and all(b is None for _, b in out)
+    assert max(abs(y[0] - x[0]) for x, y in zip(out, out[1:])) <= 6.1       # never faster than 60 deg/s
+    m = Motion(cfg(invert_pan=True)); m.set("track", 1); run(m, [P(1, 0.9)], 5); assert m.pan < 0
+
+def test_holds_still_on_stale_or_lost():
+    m = Motion(cfg(allow_driving=True)); m.set("follow", 1)
+    assert run(m, [P(1, 0.9)], 5, live=False)[-1] == (0, None)
+    assert run(m, [P(2, 0.9)], 5)[-1] == (0, None)
+
+def test_driving_needs_permission_distance_and_a_live_target():
+    far = [P(1, 0.5, 0.2)]
+    for c, cm, held, want in ((False, 200, False, None), (True, None, False, None), (True, 20, False, None),
+                              (True, 200, True, None), (True, 200, False, ("forward", 100))):
+        m = Motion(cfg(allow_driving=c)); m.set("follow", 1)
+        assert run(m, [{**far[0], "held": held}], 3, cm=cm)[-1][1] == want
+    m = Motion(cfg(allow_driving=True)); m.set("track", 1); assert run(m, far, 3)[-1][1] is None
+
+def test_body_turns_in_pulses_when_head_is_far_round():
+    m = Motion(cfg(allow_driving=True)); m.set("track", 1); m.pan = 60
+    out = [b for _, b in run(m, [P(1, 0.5)], 24)]
+    assert out.count(("right", 150)) in range(4, 8) and None in out
+
+def test_manual_drive_is_capped():
+    m = Motion(cfg(allow_driving=True)); m.drive("forward", 60, 100.0)
+    out = [b for _, b in run(m, [], 40)]
+    assert out[0] == ("forward", 100) and out[21] is None and m.mode == "idle"
+    m.drive("forward", 1, 200.0); assert run(m, [], 2, cm=10, t0=200)[0][1] is None and "in the way" in m.reason
+
+# ---- tracking, names, model output
+def test_ids_survive_movement():
+    t = Tracker(); mk = lambda *x: [{k: v for k, v in P(0, c).items() if k != "id"} for c in x]
+    a = t.update(mk(0.2, 0.8), 0); ids = [p["id"] for p in a]
+    b = t.update(mk(0.76, 0.25), 0.1); assert [p["id"] for p in b] == ids[::-1]
+    assert t.update(mk(0.5), 5)[0]["id"] not in ids
+
+def test_names():
+    assert clean_name("sam") == "Sam"
+    assert clean_name("my mug") is None and clean_name("tired") is None
+
+def test_model_output_is_checked():
+    assert check('{"action":"look_at","target":9,"say":"x"}', [1])["action"] == "ask"
+    assert check('{"action":"look_at","target":true,"say":"x"}', [1])["action"] == "ask"
+    assert check("garbage", [1])["action"] == "ask"
+    assert check('{"action":"drive_fast","target":1,"say":"hi"}', [1])["action"] == "answer"
+    assert check('{"action":"look_at","target":1,"say":""}', [1])["target"] == 1
+
+# ---- memory
+def test_memory_survives_restart_and_forgets(tmp_path):
+    db = tmp_path / "m.db"; m = Memory(db); rng = np.random.default_rng(0)
+    a, b = rng.normal(size=(2, 128)); sam, alex = m.add_person("Sam"), m.add_person("Alex")
+    for _ in range(25): m.add_face(sam, a + rng.normal(size=128) * 0.2)
+    m.add_face(alex, b); m.add_fact("Sam likes tea", sam); m.add_fact("the fridge is in the kitchen")
+    m.event("note", "Alex met Sam", alex)
+    m = Memory(db)
+    assert m.match(a)[0] == sam and m.match(b)[0] == alex
+    assert {p["name"]: p["samples"] for p in m.people()} == {"Sam": 20, "Alex": 1}
+    assert m.search("where is the fridge")[0]["text"] == "the fridge is in the kitchen"
+    m.forget_person(sam)
+    assert m.match(a)[1] < 0.5 and [f["text"] for f in m.facts()] == ["the fridge is in the kitchen"]
+    assert m.db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+
+
+# ---- the whole thing
+class Tank:
+    """Speaks like ConquerorCar_Driver, including the N:2 timer."""
+    def __init__(self):
+        self.fd, slave = pty.openpty(); tty.setraw(self.fd); tty.setraw(slave)
+        self.port, self.cmds, self.cm, self.body, self.until, self.pan = os.ttyname(slave), [], 120, None, 0, 90
+        threading.Thread(target=self.run, daemon=True).start()
+    def run(self):
+        buf = b""
+        while True:
+            buf += os.read(self.fd, 256); assert len(buf) <= 64, "would overflow the Uno's serial buffer"
+            while b"}" in buf:
+                raw, buf = buf.split(b"}", 1); c = json.loads(raw + b"}"); self.cmds.append(c); n = c["N"]
+                assert n in (2, 21, 100, 108)
+                if n == 21: os.write(self.fd, b"{%s_%d}" % (c["H"].encode(), self.cm))
+                if n == 2: self.body, self.until = c["D1"], time.monotonic() + c["T"] / 1000
+                if n == 100: self.body = None
+                if n == 108: self.pan = c["D1"] / 10; assert c["D2"] == 1350
+                buf = buf.lstrip(b"\n")
+    def moving(self): return self.body if time.monotonic() < self.until else None
+
+
+class Phone:
+    def __init__(self, img): self.img, self.people, self.said, self.live, self.video = img, [], [], True, False
+    async def run(self, http, port):
+        self.ws = await http.ws_connect(f"http://127.0.0.1:{port}/phone")
+        await self.ws.send_json({"token": "t"})
+        await asyncio.gather(self.push(), self.read())
+    async def push(self):
+        while not self.ws.closed:
+            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40})
+            if self.video:
+                h = json.dumps({"people": self.people}).encode()
+                await self.ws.send_bytes(struct.pack(">I", len(h)) + h + cv2.imencode(".jpg", self.img)[1].tobytes())
+            await asyncio.sleep(0.05)
+    async def read(self):
+        async for m in self.ws:
+            d = json.loads(m.data)
+            if d["type"] == "say": self.said.append(d["text"])
+            if d["type"] == "video": self.video = d["on"]
+            if d["type"] == "request_frame":
+                j = cv2.imencode(".jpg", self.img)[1]
+                await self.ws.send_json({"type": "frame", "id": d["id"], "people": self.people, "jpeg": base64.b64encode(j).decode()})
+    async def ask(self, text, want, timeout=8):
+        n = len(self.said); await self.ws.send_json({"type": "speech", "text": text})
+        return await self.wait(want, n, timeout)
+    async def wait(self, want, n=0, timeout=8):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            hit = next((s for s in self.said[n:] if want.lower() in s.lower()), None)
+            if hit: return hit
+            await asyncio.sleep(0.02)
+        raise AssertionError(f"wanted {want!r}, got {self.said[n:]}")
+
+
+async def until(f, t=3):
+    end = time.monotonic() + t
+    while time.monotonic() < end:
+        if f(): return True
+        await asyncio.sleep(0.01)
+    return False
+
+
+def test_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    from skimage import data
+    from app.server import Robot, make_app
+    face = cv2.cvtColor(data.astronaut(), cv2.COLOR_RGB2BGR)
+    here = {"cx": 0.43, "cy": 0.4, "w": 0.6, "h": 0.8}
+    reqs, slow = [], [0]
+
+    async def serve(app, port=0):
+        r = web.AppRunner(app); await r.setup(); s = web.TCPSite(r, "127.0.0.1", port); await s.start()
+        return r, s._server.sockets[0].getsockname()[1]
+
+    async def go():
+        ard = Tank()
+        async def chat(req):
+            b = await req.json(); reqs.append(b); await asyncio.sleep(slow[0])
+            text = b["messages"][1]["content"]
+            ids = json.loads(text.split("People boxes: ")[1].split("\n")[0].replace("none", "[]"))
+            d = {"action": "look_at", "target": ids[-1], "say": ""} if "wearing blue" in text else {"action": "answer", "target": None, "say": "An astronaut."}
+            return web.json_response({"message": {"content": json.dumps(d)}})
+        fake = web.Application(); fake.router.add_post("/api/chat", chat)
+        fake.router.add_post("/api/generate", lambda r: web.json_response({}))
+        fr, fp = await serve(fake)
+        c = cfg(serial_port=ard.port, vlm_url=f"http://127.0.0.1:{fp}")
+        async with aiohttp.ClientSession() as http:
+            bot = Robot(c); run, port = await serve(make_app(bot))
+            ws = await http.ws_connect(f"http://127.0.0.1:{port}/phone"); await ws.send_json({"token": "bad"})
+            await ws.receive(); assert ws.close_code == 4001 and bot.phone is None
+            ph = Phone(face); task = asyncio.create_task(ph.run(http, port))
+            assert await until(lambda: bot.drive.status == "ready", 6), bot.drive.status
+            assert await until(lambda: bot.phone)
+
+            await ph.ask("look at me", "can't see anyone")
+            ph.people = [here]; assert await until(lambda: bot.brain.visible())
+            await ph.ask("this is Eileen", "okay if I save"); await ph.ask("yes", "remember you, Eileen")
+            await ph.ask("who is this?", "Eileen")
+            await ph.ask("remember that Eileen likes rockets", "remember that")
+            await ph.ask("what do you see", "astronaut")
+            assert "Eileen likes rockets" in reqs[-1]["messages"][1]["content"] and reqs[-1]["messages"][1]["images"]
+
+            # person on the right -> head pans right; the tracks stay off until driving is allowed
+            ph.people = [{**here, "cx": 0.15, "w": 0.2}, {**here, "cx": 0.9, "w": 0.2}]
+            assert await until(lambda: len(bot.brain.visible()) == 2)
+            await ph.ask("go forward", "switched off")
+            await ph.ask("track the person wearing blue", "Tracking")
+            assert await until(lambda: ard.pan > 100) and ard.moving() is None
+            await ph.ask("track that guy", "left or the right"); await ph.ask("left", "Tracking")
+            assert await until(lambda: ard.pan < 80)
+            await ph.ask("stop", "Stopped"); bot.motion.pan = 0
+
+            # driving: capped, distance checked, STOP is instant
+            c["allow_driving"] = True
+            await ph.ask("go forward for 9 seconds", "Going forward")
+            assert await until(lambda: ard.moving() == 3)
+            t = time.monotonic(); await ph.ws.send_json({"type": "stop"})
+            assert await until(lambda: ard.moving() is None); stop_ms = (time.monotonic() - t) * 1000
+            ard.cm = 15; await asyncio.sleep(0.3); await ph.ask("go forward", "in the way")
+            ard.cm = 120; await asyncio.sleep(0.3); ph.people = [{**here, "cx": 0.5, "w": 0.2, "h": 0.2}]
+
+            # dashboard: live video only while someone watches, follow button works
+            assert ph.video is False
+            ui = await http.ws_connect(f"http://127.0.0.1:{port}/ui"); await ui.send_json({"token": "t"}); vid = None
+            async for m in ui:
+                if m.type == aiohttp.WSMsgType.BINARY:
+                    n = struct.unpack(">I", m.data[:4])[0]; vid = json.loads(m.data[4:4 + n])
+                    if vid["people"]: break
+            assert cv2.imdecode(np.frombuffer(m.data[4 + n:], np.uint8), 1).shape == face.shape
+            await ui.send_json({"type": "follow", "id": vid["people"][0]["id"]})
+            assert await until(lambda: ard.moving() == 3)
+            # phone goes quiet -> stops
+            ph.live = False; t = time.monotonic()
+            assert await until(lambda: ard.moving() is None); stale_ms = (time.monotonic() - t) * 1000
+            ph.live = True; await ph.ask("stop", "Stopped")
+            await ui.close(); assert await until(lambda: ph.video is False)
+            # robot app dies mid-drive -> the firmware's own timer stops it
+            bot.motion.drive("back", 2, time.monotonic()); assert await until(lambda: ard.moving() == 4)
+            bot.drive.ser.close(); assert await until(lambda: ard.moving() is None, 0.8)
+            n = len(ard.cmds)
+            assert await until(lambda: bot.drive.status == "ready" and len(ard.cmds) > n + 5, 6); bot.stop()
+
+            # stop while the model is still thinking: its late answer must not move anything
+            ph.people = [{**here, "cx": 0.15, "w": 0.2}, {**here, "cx": 0.9, "w": 0.2}]; await asyncio.sleep(0.3)
+            slow[0] = 0.8; await ph.ws.send_json({"type": "speech", "text": "track the person wearing blue"}); await asyncio.sleep(0.2)
+            await ph.ask("stop", "Stopped"); await asyncio.sleep(1.2); slow[0] = 0
+            assert bot.motion.mode == "idle"
+            await ph.ws.close(); await asyncio.wait([task], timeout=2); await run.cleanup()
+
+            # restart: memory is still there, and it recognizes her by itself
+            ard2 = Tank(); c["serial_port"] = ard2.port; t = time.monotonic()
+            bot = Robot(c); boot = time.monotonic() - t; bot.mem.db.execute("UPDATE people SET last_greeted=0"); bot.mem.db.commit()
+            run, port = await serve(make_app(bot))
+            ph = Phone(np.clip(cv2.convertScaleAbs(face, alpha=0.8, beta=15), 0, 255)); ph.people = [here]
+            task = asyncio.create_task(ph.run(http, port)); await ph.wait("Hey Eileen")
+            await ph.ask("forget me", "Delete Eileen"); await ph.ask("yes", "Done")
+            assert not bot.mem.people() and not bot.mem.facts()
+            await fr.cleanup(); await ph.ask("tell me a joke", "simple commands")
+            await ph.ws.close(); await asyncio.wait([task], timeout=2); await run.cleanup()
+            print(f"\nstop {stop_ms:.0f} ms, phone silence {stale_ms:.0f} ms, startup {boot:.2f} s")
+    asyncio.run(go())

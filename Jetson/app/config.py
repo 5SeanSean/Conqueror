@@ -1,0 +1,44 @@
+"""Settings. Defaults live here; anything in data/config.json overrides them."""
+import json, os, secrets
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("ROBOT_DATA", ROOT / "data"))
+
+DEFAULTS = {
+    "name": "Robot",
+    "port": 8765,
+    "token": "",
+    # The tracks don't move at all until you turn this on. Panning the head always works.
+    "allow_driving": False,
+    "serial_port": "auto",            # or "/dev/ttyACM0"
+    "invert_pan": False,              # flip if the head turns away from people
+    "tilt_deg": 135,                  # sent with every pan command; 135 is where the firmware parks it
+    "pan_gain": 0.5, "pan_speed_dps": 60,
+    "spin_power": 150,                # 0-255; the firmware never spins below 140
+    "forward_power": 100,
+    "max_drive_s": 2.0,               # longest single "go forward"
+    "follow_height": 0.60,            # stop when the person fills this much of the frame
+    "min_clearance_cm": 40,           # never drive forward closer than this
+    "stale_s": 0.5,                   # stop if phone data is older than this
+    "face_match": 0.45, "face_unsure": 0.33, "face_margin": 0.06,
+    "greet_known_people": True,
+    "greet_again_hours": 4,
+    "describe_every_s": 10,
+    "vlm_url": "http://127.0.0.1:11434",
+    "vlm_model": "qwen3-vl:2b",
+    "vlm_timeout_s": 45,
+}
+
+
+def load():
+    DATA.mkdir(parents=True, exist_ok=True)
+    os.chmod(DATA, 0o700)
+    path = DATA / "config.json"
+    saved = json.loads(path.read_text()) if path.exists() else {}
+    cfg = {**DEFAULTS, **saved}
+    if not cfg["token"]:
+        cfg["token"] = saved["token"] = secrets.token_hex(8)
+        path.write_text(json.dumps(saved, indent=2) + "\n")
+        os.chmod(path, 0o600)
+    return cfg

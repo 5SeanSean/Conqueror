@@ -1,0 +1,7 @@
+# Stays on the robot: token, faces, memory, downloaded models
+data/
+models/
+.venv/
+.update/
+__pycache__/
+.pytest_cache/
