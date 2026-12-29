@@ -14,6 +14,11 @@ targets:
       properties:
         CFBundleDisplayName: Arrows
         NSCameraUsageDescription: "Used to detect people and point arrows at them."
+        NSMicrophoneUsageDescription: "Used to hear commands for the robot."
+        NSSpeechRecognitionUsageDescription: "Used to turn your commands into text for the robot."
+        NSLocalNetworkUsageDescription: "Used to connect to the robot on your network."
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

@@ -36,3 +36,8 @@ Both re-sign with your own Apple ID; a free Apple ID works (7-day expiry).
 Nano, add a tiny networking layer that serializes that array (direction +
 boxHeight per person) and sends it over BLE/WiFi/USB. The phone keeps doing the
 vision; the Nano just consumes positions.
+
+## Connecting to the robot
+Tap **Connect robot**, enter the Jetson's address and token (`robot status` shows both), and allow local network access.
+It then sends people and live video, and speaks the robot's replies. Tap the mic to talk: "Robot, follow me".
+"Stop" works without saying "robot" first. The protocol is in the Jetson app's README.

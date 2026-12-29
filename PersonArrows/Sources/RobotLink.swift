@@ -1,0 +1,240 @@
+import AVFoundation
+import CoreImage
+import ImageIO
+import SwiftUI
+import UIKit
+
+/// One person as sent to the Jetson: 0..1 of the upright, unmirrored picture, top-left origin.
+struct LinkPerson {
+    var id: Int
+    var cx: Double
+    var cy: Double
+    var w: Double
+    var h: Double
+    var held: Bool
+
+    var json: [String: Any] { ["id": id, "cx": cx, "cy": cy, "w": w, "h": h, "held": held] }
+}
+
+/// The connection to the robot app on the Jetson. Everything here runs on the main thread
+/// except JPEG encoding.
+final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, AVSpeechSynthesizerDelegate {
+
+    enum Status: Equatable { case off, connecting, connected, failed(String) }
+
+    @Published var status: Status = .off
+    @Published var lastSaid = ""
+    @Published var host = UserDefaults.standard.string(forKey: "robotHost") ?? ""
+    @Published var token = UserDefaults.standard.string(forKey: "robotToken") ?? ""
+    @Published private(set) var speaking = false
+
+    /// Called when the robot says something, so the mic can listen for an answer.
+    var onSay: (() -> Void)?
+
+    static let PEOPLE_HZ = 15.0
+    static let VIDEO_HZ = 10.0
+    static let VIDEO_LONG_SIDE: CGFloat = 640
+
+    private var session: URLSession!
+    private var socket: URLSessionWebSocketTask?
+    private var wanted = false
+    private var videoOn = false
+    private var frameRequests: [Int] = []
+    private var encoding = false
+    private var videoInFlight = false
+    private var lastPeople = Date.distantPast
+    private var lastVideo = Date.distantPast
+    private let encodeQueue = DispatchQueue(label: "link.encode", qos: .userInitiated)
+    private let ci = CIContext()
+    private let voice = AVSpeechSynthesizer()
+
+    override init() {
+        super.init()
+        session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        voice.delegate = self
+    }
+
+    var isConnected: Bool { status == .connected }
+
+    // MARK: - Connecting
+
+    func connect() {
+        host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(host, forKey: "robotHost")
+        UserDefaults.standard.set(token, forKey: "robotToken")
+        guard !host.isEmpty, !token.isEmpty else { status = .failed("Enter the address and token"); return }
+        wanted = true
+        open()
+    }
+
+    func disconnect() {
+        wanted = false
+        drop()
+        status = .off
+    }
+
+    private func drop() {
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        videoOn = false
+        videoInFlight = false
+        frameRequests = []
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private func open() {
+        drop()
+        let address = host.contains(":") ? host : host + ":8765"
+        guard let url = URL(string: "ws://" + address + "/phone") else { status = .failed("Bad address"); return }
+        status = .connecting
+        let s = session.webSocketTask(with: url)
+        socket = s
+        s.resume()
+        send(["token": token])
+        receive(s)
+    }
+
+    private func retry(_ why: String) {
+        drop()
+        status = .failed(why)
+        guard wanted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self, self.wanted, self.socket == nil else { return }
+            self.open()
+        }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        guard webSocketTask === socket else { return }
+        closed(webSocketTask)
+    }
+
+    private func closed(_ s: URLSessionWebSocketTask) {
+        switch s.closeCode.rawValue {
+        case 4001: wanted = false; retry("Wrong token")
+        case 4002: wanted = false; retry("Another phone took over")
+        default: retry("Can't reach the robot")
+        }
+    }
+
+    private func receive(_ s: URLSessionWebSocketTask) {
+        s.receive { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, s === self.socket else { return }
+                switch result {
+                case .failure: self.closed(s)
+                case .success(let message):
+                    if case .string(let text) = message { self.handle(text) }
+                    self.receive(s)
+                }
+            }
+        }
+    }
+
+    private func handle(_ text: String) {
+        guard let m = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
+        switch m["type"] as? String {
+        case "welcome":
+            status = .connected
+            UIApplication.shared.isIdleTimerDisabled = true
+        case "video": videoOn = m["on"] as? Bool ?? false
+        case "request_frame":
+            if let id = m["id"] as? Int { frameRequests.append(id) }
+        case "say":
+            if let t = m["text"] as? String { say(t) }
+        default: break
+        }
+    }
+
+    // MARK: - Sending
+
+    private func send(_ m: [String: Any]) {
+        guard let s = socket, let d = try? JSONSerialization.data(withJSONObject: m),
+              let text = String(data: d, encoding: .utf8) else { return }
+        s.send(.string(text)) { _ in }
+    }
+
+    func sendSpeech(_ text: String) { if isConnected { send(["type": "speech", "text": text]) } }
+
+    func sendStop() {
+        voice.stopSpeaking(at: .immediate)
+        if isConnected { send(["type": "stop"]) }
+    }
+
+    /// Called for every analyzed camera frame, with the boxes found in that frame.
+    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double) {
+        guard isConnected else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastPeople) >= 1 / RobotLink.PEOPLE_HZ - 0.01 {
+            lastPeople = now
+            send(["type": "people", "fov": hfov, "people": people.map { $0.json }])
+        }
+        let live = people.filter { !$0.held }.map { $0.json }
+        guard !encoding else { return }
+        if let id = frameRequests.first {
+            frameRequests.removeFirst()
+            encode(pixels, longSide: 1280, quality: 0.8) { [weak self] jpeg in
+                self?.send(["type": "frame", "id": id, "people": live, "jpeg": jpeg.base64EncodedString()])
+            }
+        } else if videoOn, !videoInFlight, now.timeIntervalSince(lastVideo) >= 1 / RobotLink.VIDEO_HZ - 0.01 {
+            lastVideo = now
+            videoInFlight = true
+            let shown = people.map { $0.json }
+            encode(pixels, longSide: RobotLink.VIDEO_LONG_SIDE, quality: 0.5) { [weak self] jpeg in
+                self?.sendVideo(jpeg, shown)
+            }
+        }
+    }
+
+    private func encode(_ pixels: CVPixelBuffer, longSide: CGFloat, quality: CGFloat, done: @escaping (Data) -> Void) {
+        encoding = true
+        encodeQueue.async {
+            // .right turns the sensor's landscape picture upright without mirroring, for both cameras.
+            var img = CIImage(cvPixelBuffer: pixels).oriented(.right)
+            let scale = min(1, longSide / max(img.extent.width, img.extent.height))
+            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let key = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+            let jpeg = self.ci.jpegRepresentation(of: img, colorSpace: CGColorSpaceCreateDeviceRGB(), options: [key: quality])
+            DispatchQueue.main.async {
+                self.encoding = false
+                if let j = jpeg { done(j) } else { self.videoInFlight = false }
+            }
+        }
+    }
+
+    /// 4-byte big-endian length, JSON with this picture's boxes, then the JPEG.
+    private func sendVideo(_ jpeg: Data, _ people: [[String: Any]]) {
+        guard let s = socket, let head = try? JSONSerialization.data(withJSONObject: ["people": people]) else {
+            videoInFlight = false
+            return
+        }
+        var length = UInt32(head.count).bigEndian
+        var packet = Data(bytes: &length, count: 4)
+        packet.append(head)
+        packet.append(jpeg)
+        s.send(.data(packet)) { [weak self] _ in
+            DispatchQueue.main.async { if s === self?.socket { self?.videoInFlight = false } }
+        }
+    }
+
+    // MARK: - Speaking
+
+    private func say(_ text: String) {
+        lastSaid = text
+        speaking = true
+        voice.speak(AVSpeechUtterance(string: text))
+    }
+
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished(s) }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished(s) }
+
+    private func finished(_ s: AVSpeechSynthesizer) {
+        DispatchQueue.main.async {
+            guard !s.isSpeaking else { return }
+            self.speaking = false
+            self.onSay?()
+        }
+    }
+}

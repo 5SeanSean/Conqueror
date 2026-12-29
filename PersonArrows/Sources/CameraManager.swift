@@ -99,6 +99,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     static let MAX_ZOOM: Double = 8.0
     static let FOV_SCALE: Double = 1.0           // calibrate if grid scale is off at every zoom
 
+    /// Receives every analyzed frame plus its body boxes, for the robot.
+    weak var link: RobotLink?
+
     let session = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
     private let sessionQueue = DispatchQueue(label: "cam.session")
@@ -123,13 +126,19 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
 
     private final class Track {
+        private static var count = 0
         let id = UUID()
+        let num: Int                 // short ID for the robot
+        var raw: CGRect              // latest detection, before smoothing
         let kind: BoxKind
         var cx: CGFloat; var cy: CGFloat; var w: CGFloat; var h: CGFloat
         var lastSeen: Date
         var worldDir: SIMD3<Double>?
         init(_ kind: BoxKind, _ r: CGRect) {
             self.kind = kind
+            Track.count += 1
+            num = Track.count
+            raw = r
             cx = r.midX; cy = r.midY; w = r.width; h = r.height
             lastSeen = Date()
         }
@@ -297,7 +306,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         let aspect = CGFloat(min(w, h)) / CGFloat(max(w, h))
-        let orientation: CGImagePropertyOrientation = useFront ? .leftMirrored : .right
+        let front = useFront
+        let orientation: CGImagePropertyOrientation = front ? .leftMirrored : .right
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: orientation, options: [:])
         var bodies: [CGRect] = []
         var heads: [CGRect] = []
@@ -312,6 +322,23 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.imageAspect = aspect
             self.updateTracks(bodies: bodies, heads: heads)
+            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg)
+        }
+    }
+
+    /// Horizontal field of view of the upright picture.
+    private var shortFovDeg: Double {
+        2 * atan(tan(fovDeg * .pi / 360) * Double(imageAspect)) * 180 / .pi
+    }
+
+    /// Body boxes for the robot, always unmirrored. Live boxes use the raw detection so they match the picture.
+    private func linkPeople(mirrored: Bool) -> [LinkPerson] {
+        let now = Date()
+        return tracks.filter { $0.kind == .body }.map { t in
+            let held = t.isHeld(now)
+            let r = held ? t.rect : t.raw
+            return LinkPerson(id: t.num, cx: Double(mirrored ? 1 - r.midX : r.midX), cy: Double(r.midY),
+                              w: Double(r.width), h: Double(r.height), held: held)
         }
     }
 
@@ -511,6 +538,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 t.w += (r.width - t.w) * a
                 t.h += (r.height - t.h) * a
             }
+            t.raw = r
             t.lastSeen = now
             t.worldDir = m.world(u: Double(t.cx), v: Double(t.cy))
         }

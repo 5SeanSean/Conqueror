@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var cam = CameraManager()
+    @StateObject private var link = RobotLink()
+    @StateObject private var voice = VoiceInput()
     @State private var savedBrightness: CGFloat = 0.5
 
     var body: some View {
@@ -19,6 +21,7 @@ struct ContentView: View {
                 .allowsHitTesting(false)
             }
             VStack {
+                RobotBar(link: link, voice: voice)
                 Spacer()
                 fovControl
                 HStack(spacing: 14) {
@@ -49,7 +52,12 @@ struct ContentView: View {
                 .padding()
             }
         }
-        .onAppear { cam.start() }
+        .onAppear {
+            cam.link = link
+            voice.attach(link)
+            cam.start()
+            if !link.host.isEmpty && !link.token.isEmpty { link.connect() }
+        }
         .onDisappear { cam.stop() }
         .onChange(of: cam.screenLight > 0) { on in
             if on { savedBrightness = UIScreen.main.brightness; UIScreen.main.brightness = 1.0 }

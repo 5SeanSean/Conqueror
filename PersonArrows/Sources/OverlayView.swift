@@ -22,7 +22,7 @@ struct OverlayView: View {
                     descriptionPanel
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, 50)
+                .padding(.top, 120)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 200)
             }
