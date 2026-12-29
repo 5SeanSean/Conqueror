@@ -54,6 +54,7 @@ struct ContentView: View {
         }
         .onAppear {
             cam.link = link
+            try? RobotAudio.configure(mic: false)
             voice.attach(link)
             cam.start()
             link.listenForCable()

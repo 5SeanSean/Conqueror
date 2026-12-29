@@ -44,5 +44,6 @@ The GitHub build runs it on `ModelCheck/cup.jpg` and fails if it can't find the 
 ## Connecting to the robot
 Tap **Connect robot**, enter the token (`robot token` shows it). The address is already filled in as 10.0.0.76, and allow local network access.
 Or plug the phone into the Jetson with a USB cable, tap **Trust**, and open the app: it connects by itself, no token needed.
-It then sends people and live video, and speaks the robot's replies. Tap the mic to talk: "Robot, follow me".
-"Stop" works without saying "robot" first. The protocol is in the Jetson app's README.
+It then sends people and live video, and speaks the robot's replies. The mic is on while it's connected, so just talk;
+tap the mic to mute it. Every reply comes out of the phone's speaker, including answers to questions typed on the hub, even
+with the silent switch on. In a noisy room, turn on **Only listen when I say "Robot"** in the app's robot settings. The protocol is in the Jetson app's README.

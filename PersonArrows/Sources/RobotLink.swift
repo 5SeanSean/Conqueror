@@ -25,6 +25,9 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     @Published var status: Status = .off
     @Published var lastSaid = ""
+    @Published private(set) var waiting = false      // sent something, no answer yet
+    /// True while the mic is running, so speaking doesn't switch it off.
+    var micOn = false
     static let DEFAULT_HOST = "10.0.0.76"
     @Published var host = RobotLink.savedHost
     @Published var token = UserDefaults.standard.string(forKey: "robotToken") ?? ""
@@ -42,6 +45,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     private var session: URLSession!
     private var socket: URLSessionWebSocketTask?
     private var wanted = false
+    private var asked = 0
     private var videoOn = false
     private var frameRequests: [Int] = []
     private var encoding = false
@@ -108,6 +112,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         socket = nil
         videoOn = false
         videoInFlight = false
+        waiting = false
         frameRequests = []
         UIApplication.shared.isIdleTimerDisabled = false
     }
@@ -187,7 +192,16 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         s.send(.string(text)) { _ in }
     }
 
-    func sendSpeech(_ text: String) { if isConnected { send(["type": "speech", "text": text]) } }
+    func sendSpeech(_ text: String) {
+        guard isConnected else { return }
+        waiting = true
+        asked += 1
+        let mine = asked
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            if self?.asked == mine { self?.waiting = false }
+        }
+        send(["type": "speech", "text": text])
+    }
 
     func sendStop() {
         voice.stopSpeaking(at: .immediate)
@@ -259,7 +273,9 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     private func say(_ text: String) {
         lastSaid = text
+        waiting = false
         speaking = true
+        if !micOn { try? RobotAudio.configure(mic: false) }
         voice.speak(AVSpeechUtterance(string: text))
     }
 

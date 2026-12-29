@@ -1,14 +1,20 @@
 import AVFoundation
 import Speech
 import SwiftUI
+import UIKit
 
-/// Listens on the phone. "Stop" is sent the moment it's heard. Anything else is sent only after
-/// the wake word ("robot, ..."), or shortly after the robot has spoken, so it can ask questions.
+/// Listens whenever the robot is connected, and sends what you say once you pause. "Stop" is sent the
+/// moment it's heard. If "only when I say Robot" is on, other speech is ignored, except for a few
+/// seconds after the robot has spoken, so you can answer its questions.
 final class VoiceInput: NSObject, ObservableObject {
 
     @Published var on = false
     @Published var hearing = ""
     @Published var problem = ""
+
+    /// The mic button's last setting. On until someone turns it off.
+    private(set) var wanted = UserDefaults.standard.object(forKey: "micWanted") as? Bool ?? true
+    private var needsName: Bool { UserDefaults.standard.bool(forKey: "needsName") }
 
     static let WAKE = "robot"
     static let PAUSE = 1.1          // seconds of silence that end a command
@@ -23,6 +29,8 @@ final class VoiceInput: NSObject, ObservableObject {
     private var pause: DispatchWorkItem?
     private var answerUntil = Date.distantPast
     private var stopSent = false
+    private var starting = false
+    private var watchdog: Timer?
 
     func attach(_ link: RobotLink) {
         self.link = link
@@ -33,13 +41,26 @@ final class VoiceInput: NSObject, ObservableObject {
         }
     }
 
-    func toggle() { on ? stop() : start() }
+    func toggle() {
+        wanted = !on
+        UserDefaults.standard.set(wanted, forKey: "micWanted")
+        if on { stop() } else { start() }
+    }
+
+    /// Follows the connection: listen while connected, if the mic button is on.
+    func connection(_ connected: Bool) {
+        if connected && wanted && !on { start() }
+        if !connected && on { stop() }
+    }
 
     private func start() {
+        guard !starting else { return }
+        starting = true
         problem = ""
         SFSpeechRecognizer.requestAuthorization { auth in
             AVAudioSession.sharedInstance().requestRecordPermission { mic in
                 DispatchQueue.main.async {
+                    self.starting = false
                     guard auth == .authorized, mic else { self.problem = "Allow mic and speech in Settings"; return }
                     self.begin()
                 }
@@ -50,12 +71,12 @@ final class VoiceInput: NSObject, ObservableObject {
     private func begin() {
         guard let r = recognizer, r.isAvailable else { problem = "Speech isn't available"; return }
         do {
-            let a = AVAudioSession.sharedInstance()
-            try a.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
-            try a.setActive(true)
+            link?.micOn = true
+            try RobotAudio.configure(mic: true)
+            engine.stop()
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0 else { problem = "No microphone"; return }
+            guard format.sampleRate > 0 else { stop(); problem = "No microphone"; return }
             input.removeTap(onBus: 0)
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 self?.request?.append(buffer)
@@ -64,14 +85,27 @@ final class VoiceInput: NSObject, ObservableObject {
             try engine.start()
             on = true
             listen()
+            watch()
         } catch {
-            problem = "Mic error: " + error.localizedDescription
             stop()
+            problem = "Mic error: " + error.localizedDescription
+        }
+    }
+
+    /// iOS can halt the mic by itself: a call, Siri, or the sound route changing. Bring it back.
+    private func watch() {
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            guard let self = self, self.on, !self.engine.isRunning,
+                  UIApplication.shared.applicationState == .active else { return }
+            self.begin()
         }
     }
 
     func stop() {
         on = false
+        watchdog?.invalidate()
+        link?.micOn = false
         hearing = ""
         round += 1
         pause?.cancel()
@@ -81,6 +115,7 @@ final class VoiceInput: NSObject, ObservableObject {
         task?.cancel()
         request = nil
         task = nil
+        try? RobotAudio.configure(mic: false)
     }
 
     /// Start a fresh recognition round.
@@ -102,6 +137,11 @@ final class VoiceInput: NSObject, ObservableObject {
                 if let text = result?.bestTranscription.formattedString, !text.isEmpty { self.heard(text) }
                 if error != nil || result?.isFinal == true {
                     self.round += 1
+                    if !self.hearing.isEmpty, self.link?.speaking != true {      // don't lose what was just said
+                        self.pause?.cancel()
+                        self.finish(self.hearing)
+                        return
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.listen() }
                 }
             }
@@ -110,7 +150,9 @@ final class VoiceInput: NSObject, ObservableObject {
 
     private func heard(_ text: String) {
         let words = text.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
-        if !stopSent, words.contains(where: { ["stop", "halt", "freeze"].contains($0) }) {
+        // Its own voice comes back through the mic, so ignore a "stop" that it's saying itself.
+        let itself = link?.speaking == true && (link?.lastSaid.lowercased().contains("stop") ?? false)
+        if !stopSent, !itself, words.contains(where: { ["stop", "halt", "freeze"].contains($0) }) {
             stopSent = true
             link?.sendStop()
         }
@@ -128,7 +170,7 @@ final class VoiceInput: NSObject, ObservableObject {
         if let r = text.range(of: VoiceInput.WAKE, options: .caseInsensitive) {
             let command = text[r.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
             if command.isEmpty { answerUntil = Date().addingTimeInterval(VoiceInput.ANSWER_WINDOW) } else { link?.sendSpeech(command) }
-        } else if Date() < answerUntil {
+        } else if link?.waiting != true, !needsName || Date() < answerUntil {    // noise mustn't cancel an answer
             link?.sendSpeech(text)
         }
     }

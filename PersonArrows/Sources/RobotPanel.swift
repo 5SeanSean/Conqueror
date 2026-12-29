@@ -37,12 +37,15 @@ struct RobotBar: View {
         }
         .padding(.horizontal)
         .sheet(isPresented: $showSettings) { RobotSettings(link: link) }
+        .onChange(of: link.isConnected) { voice.connection($0) }
     }
 
     private var caption: String {
         if !voice.problem.isEmpty { return voice.problem }
         if voice.on && !voice.hearing.isEmpty { return "You: " + voice.hearing }
-        return link.lastSaid.isEmpty ? "" : "Robot: " + link.lastSaid
+        if link.waiting { return "Thinking..." }
+        if !link.lastSaid.isEmpty { return "Robot: " + link.lastSaid }
+        return voice.on ? "Listening. Just talk." : ""
     }
 
     private var label: String {
@@ -67,6 +70,7 @@ struct RobotBar: View {
 struct RobotSettings: View {
     @ObservedObject var link: RobotLink
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("needsName") private var needsName = false
 
     var body: some View {
         NavigationView {
@@ -75,6 +79,9 @@ struct RobotSettings: View {
                     TextField("Jetson address, like 10.0.0.76", text: $link.host)
                         .keyboardType(.URL).autocapitalization(.none).disableAutocorrection(true)
                     SecureField("Token", text: $link.token)
+                }
+                Section(footer: Text("Turn this on if it answers the TV or other people. \"Stop\" always works.")) {
+                    Toggle("Only listen when I say \"Robot\"", isOn: $needsName)
                 }
                 Section {
                     Button("Connect") { link.listenForCable(); link.connect(); dismiss() }
