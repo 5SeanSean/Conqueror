@@ -33,22 +33,41 @@ def test_downloads_missing_model_and_reports_empty_answers():
         async with aiohttp.ClientSession() as http:
             assert await v.warm_up(http) and v.status == "ready" and "downloading" in seen[0]
             assert "empty" in await v.describe(http, img)
-            assert "empty" in (await v.decide(http, "now can you see", img, [], ""))["say"]
+            assert "empty" in (await v.decide(http, "now can you see", img, [], "", False))["say"]
             reply["content"] = "A desk."; assert await v.describe(http, img) == "A desk."
             # a question can never move the robot, whatever the model says
             for q in ("what do you see", "hello", "who is that", "now can you see", "how do I look"):
                 reply["content"] = '{"action":"look_at","target":1,"say":"x"}'
-                assert (await v.decide(http, q, img, people, ""))["action"] == "answer" and "format" not in bodies[-1]
+                assert (await v.decide(http, q, img, people, "", False))["action"] == "answer" and "format" not in bodies[-1]
             for q in ("track the guy in blue", "look at the person on the left", "Follow her"):
-                assert (await v.decide(http, q, img, people, ""))["target"] == 4
+                assert (await v.decide(http, q, img, people, "", True))["target"] == 4
                 assert bodies[-1]["format"]["properties"]["target"]["enum"] == [1, 2, None]
                 assert "Boxes: 1 person, 2 chair" in bodies[-1]["messages"][1]["content"]
-            await v.decide(http, "who is that", img, people, "Known people in view: box 4 is Sam")
+            await v.decide(http, "who is that", img, people, "Known people in view: box 4 is Sam", False)
             assert "box 1 is Sam" in bodies[-1]["messages"][1]["content"]
-            reply["content"] = "A desk."; assert (await v.decide(http, "what do you see", img, people, ""))["say"] == "A desk."
+            reply["content"] = "A desk."; assert (await v.decide(http, "what do you see", img, people, "", False))["say"] == "A desk."
             reply["content"] = json.dumps({"action": "answer", "target": None, "say": "Yes, a desk."})
-            assert (await v.decide(http, "find my keys", img, [], ""))["say"] == "Yes, a desk."
+            assert (await v.decide(http, "find my keys", img, [], "", True))["say"] == "Yes, a desk."
             await run.cleanup()
             assert await v.describe(http, img) is None and v.status == "not running"
 
     v = VLM(dict(config.DEFAULTS)); asyncio.run(go())
+
+
+def test_tool_choices_are_checked_against_the_words():
+    from app.tools import check
+    c = lambda text, tool, value="": check(json.dumps({"tool": tool, "value": value}), text)
+    assert c("this is me, sean", "remember_person", "Sean") == ("remember_person", "Sean")
+    assert c("can you learn my face", "remember_person", "Priya") == ("remember_person", "")          # made up
+    assert c("what do you see", "track", "me")[0] == "describe"                                        # questions don't move it
+    assert c("how do you go forward", "drive", "forward")[0] == "describe"
+    assert c("where did my cup go, look for it", "track", "the cup") == ("track", "the cup")
+    assert c("go after her", "follow", "her") == ("follow", "her") and c("come with me", "follow", "the lady") == ("follow", "me")
+    assert c("back up a little please", "drive", "forward") == ("drive", "back")                       # words win
+    assert c("have a look at the cat", "track", "the cat") == ("track", "the cat")
+    assert c("do a barrel roll", "drive", "left")[0] == "chat"
+    assert c("my keys are on the desk, remember that", "remember_fact", "keys are on the desk")[1] == "keys are on the desk"
+    assert c("don't forget trash day is tuesday", "remember_fact", "buy milk and eggs")[1] == "trash day is tuesday"
+    assert c("where are my keys", "remember_fact", "keys")[0] == "chat"
+    assert c("hello", "forget", "Sean")[0] == "chat" and c("erase me", "forget", "me") == ("forget", "me")
+    assert check("nonsense", "hi") == ("chat", "") and check('{"tool":"fire_laser","value":""}', "hi") == ("chat", "")

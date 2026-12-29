@@ -137,6 +137,10 @@ class Phone:
             if d["type"] == "request_frame":
                 j = cv2.imencode(".jpg", self.img)[1]
                 await self.ws.send_json({"type": "frame", "id": d["id"], "people": self.people, "jpeg": base64.b64encode(j).decode()})
+    async def renumber(self):
+        base, n = dict(self.people[0]), 500
+        while True:
+            n += 1; self.people = [{**base, "id": n}] if n % 3 else []; await asyncio.sleep(0.15)
     async def ask(self, text, want, timeout=8):
         n = len(self.said); await self.ws.send_json({"type": "speech", "text": text})
         return await self.wait(want, n, timeout)
@@ -175,6 +179,11 @@ def test_end_to_end(tmp_path, monkeypatch):
             b = await req.json(); reqs.append(b); await asyncio.sleep(slow[0])
             text = b["messages"][1]["content"]
             if "format" not in b: return web.json_response({"message": {"content": "An astronaut."}})
+            if "tool" in b["format"]["properties"]:
+                pick = next((v for k, v in {"wearing blue": ("track", "the person wearing blue"), "eyes off": ("track", "me"), "know my face": ("remember_person", ""),
+                                            "tuesday": ("remember_fact", "trash day is tuesday"), "met before": ("who_is_this", ""),
+                                            "that's enough": ("stop", "")}.items() if k in text), ("chat", ""))
+                return web.json_response({"message": {"content": json.dumps(dict(zip(("tool", "value"), pick)))}})
             ids = b["format"]["properties"]["target"]["enum"][:-1]
             d = {"action": "look_at", "target": ids[-1], "say": ""} if "wearing blue" in text else {"action": "answer", "target": None, "say": "An astronaut."}
             return web.json_response({"message": {"content": json.dumps(d)}})
@@ -192,9 +201,16 @@ def test_end_to_end(tmp_path, monkeypatch):
 
             await ph.ask("look at me", "can't see anyone")
             ph.people = [here]; assert await until(lambda: bot.brain.visible())
-            await ph.ask("this is Eileen", "okay if I save"); await ph.ask("yes", "remember you, Eileen")
+            await ph.ask("I want you to know my face", "your name"); await ph.ask("eileen", "okay if I save")
+            await ph.ask("this is me, Eileen", "okay if I save")
+            churn = asyncio.create_task(ph.renumber())                 # the phone keeps losing her and renumbering
+            await ph.ask("yes", "remember you, Eileen"); churn.cancel(); ph.people = [here]
             await ph.ask("who is this?", "Eileen")
-            await ph.ask("remember that Eileen likes rockets", "remember that")
+            await ph.ask("remember that Eileen likes rockets", "I'll remember: Eileen likes rockets")
+            # loosely worded: the model picks the tool
+            await ph.ask("trash day is tuesday, don't let me down", "I'll remember: trash day is tuesday")
+            await ph.ask("have we met before?", "Eileen"); await ph.ask("don't take your eyes off me", "Tracking")
+            assert bot.motion.mode == "track"; await ph.ask("okay that's enough", "stopping"); assert bot.motion.mode == "idle"
             await ph.ask("what do you see", "astronaut")
             assert "Eileen likes rockets" in reqs[-1]["messages"][1]["content"] and reqs[-1]["messages"][1]["images"]
 
@@ -260,7 +276,7 @@ def test_end_to_end(tmp_path, monkeypatch):
             ph = Phone(np.clip(cv2.convertScaleAbs(face, alpha=0.8, beta=15), 0, 255)); ph.people = [here]
             task = asyncio.create_task(ph.run(http, port)); await ph.wait("Hey Eileen")
             await ph.ask("forget me", "Delete Eileen"); await ph.ask("yes", "Done")
-            assert not bot.mem.people() and not bot.mem.facts()
+            assert not bot.mem.people() and [f["text"] for f in bot.mem.facts()] == ["trash day is tuesday"]
             await fr.cleanup(); await ph.ask("tell me a joke", "simple commands")
             await ph.ws.close(); await asyncio.wait([task], timeout=2); await run.cleanup()
             print(f"\nstop {stop_ms:.0f} ms, phone silence {stale_ms:.0f} ms, startup {boot:.2f} s")

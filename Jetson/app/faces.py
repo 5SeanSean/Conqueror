@@ -27,7 +27,8 @@ class Faces:
             self.rec = cv2.FaceRecognizerSF.create(str(REC), "")
 
     def embed(self, img, person=None, min_px=40):
-        """Fingerprint of the biggest face, or None when no face is clear enough."""
+        """Fingerprint of the biggest face, or None when no face is clear enough.
+        Without a person's box, there must be exactly one face, so it can't be the wrong one."""
         if not self.ok or img is None:
             return None
         if person:
@@ -41,7 +42,7 @@ class Faces:
         with self.lock:
             self.det.setInputSize((img.shape[1], img.shape[0]))
             _, found = self.det.detect(img)
-            if found is None or not len(found):
+            if found is None or not len(found) or (person is None and len(found) > 1):
                 return None
             face = max(found, key=lambda f: f[2] * f[3])
             if min(face[2], face[3]) < min_px:

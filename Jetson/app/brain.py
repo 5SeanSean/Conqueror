@@ -2,6 +2,7 @@
 import asyncio, re, time
 from .labels import label_in
 from .motion import Motion
+from . import tools
 
 STOP_RE = re.compile(r"\b(stop|halt|freeze|whoa|don'?t move|stay there)\b", re.I)
 YES_RE = re.compile(r"^(yes|yeah|yep|yup|sure|ok|okay|correct|do it|please do|that'?s right)\b", re.I)
@@ -92,7 +93,7 @@ class Brain:
         m = re.match(r"(?:no,? )?(?:that'?s|that is|it'?s) (?:not \w+,? (?:it'?s|that'?s) )?(.+)", raw, re.I)
         if m and low.startswith("no") and clean_name(m[1]):
             return await self.enroll_question(clean_name(m[1]), correction=True)
-        m = re.match(r"(?:this is|meet|my name is|my name'?s|i'?m|i am|remember me as|call me) (.+)", raw, re.I)
+        m = re.match(r"(?:this is(?: me,?)?|it'?s me,?|meet|my name is|my name'?s|i'?m|i am|remember me as|call me) (.+)", raw, re.I)
         lazy = re.match(r"i'?m |i am ", raw, re.I)          # "I'm lost" isn't a name, "I'm Sam" is
         if m and clean_name(m[1]) and (not lazy or m[1][0].isupper()):
             return await self.enroll_question(clean_name(m[1]))
@@ -101,9 +102,7 @@ class Brain:
             return await self.forget_question(m[1])
         m = re.match(r"remember (?:that )?(.+)", raw, re.I)
         if m and m[1].lower() not in ("me", "my face"):
-            pid = next((p["id"] for p in self.mem.people() if re.search(rf"\b{re.escape(p['name'])}\b", m[1], re.I)), None)
-            self.mem.add_fact(m[1], pid)
-            return await self.speak("Got it. I'll remember that.")
+            return await self.save_fact(m[1])
         if low in ("remember me", "remember my face"):
             self.ask("name")
             return await self.speak("Sure. What's your name?")
@@ -121,7 +120,48 @@ class Brain:
             mode = Motion.FOLLOW if m[1].lower() in ("follow", "come to") else Motion.LOOK
             if await self.go_to(mode, m[2].strip()):
                 return
-        await self.think(text)
+        await self.use_tool(text)
+
+    async def use_tool(self, text):
+        """No exact phrase matched, so the model works out what they want."""
+        epoch, self.thinking = self.epoch, True
+        try:
+            got = await tools.pick(self.vlm, self.http, text)
+        finally:
+            self.thinking = False
+        if epoch != self.epoch:
+            return
+        if got is None:
+            return await self.speak("My vision model isn't running, so I can only do simple commands right now.")
+        tool, value = got
+        if tool == "stop":
+            self.stop()
+            await self.speak("Okay, stopping.")
+        elif tool == "remember_person":
+            name = clean_name(value)
+            if name:
+                return await self.enroll_question(name)
+            self.ask("name")
+            await self.speak("Sure. What's your name?")
+        elif tool == "remember_fact":
+            await self.save_fact(value)
+        elif tool == "forget":
+            await self.forget_question(value)
+        elif tool in ("track", "follow"):
+            if not await self.go_to(Motion.FOLLOW if tool == "follow" else Motion.LOOK, value):
+                await self.think(text, moving=True)
+        elif tool == "drive":
+            await self.drive(value, None)
+        elif tool == "who_is_this":
+            await self.who()
+        else:
+            await self.think(text)
+
+    async def save_fact(self, fact):
+        fact = fact.strip(" .!")
+        pid = next((p["id"] for p in self.mem.people() if re.search(rf"\b{re.escape(p['name'])}\b", fact, re.I)), None)
+        self.mem.add_fact(fact, pid)
+        await self.speak(f"Got it. I'll remember: {fact}.")        # said back, so a mistake is easy to hear
 
     async def answer(self, kind, data, text):
         """Handle a reply to something the robot asked. False means it was a new command."""
@@ -170,6 +210,9 @@ class Brain:
                 await self.move(mode, tid)
             return True
         if re.fullmatch(r"me|us|him|her|them|(this|that|the) (person|guy|man|woman|girl|boy|dude)", who, re.I):
+            if not people:
+                await self.wait_for_someone()
+                people = [p for p in self.visible() if p.get("label", "person") == "person"]
             if not people:
                 await self.speak("I can't see anyone right now.")
             elif len(people) == 1:
@@ -224,6 +267,7 @@ class Brain:
     async def enroll_question(self, name, correction=False):
         if not self.faces.ok:
             return await self.speak("My face models aren't installed, so I can't learn faces yet.")
+        await self.wait_for_someone()
         s = self.subject()
         if not s:
             return await self.speak("I need to see just one person to learn a face." if self.visible()
@@ -235,12 +279,15 @@ class Brain:
         await self.speak(f"Nice to meet you, {name}. Is it okay if I save your face so I recognize you next time?")
 
     async def look(self, tid):
-        """Fresh picture plus this person's box in it."""
+        """Fresh picture plus this person's box in it. The phone gives people a new number after losing them, so
+        when only one person is around it's still them: box None then means 'the only face in the picture'."""
         shot = await self.get_frame()
         if not shot:
             return None, None
         img, people = shot
-        return img, next((p for p in people if p["id"] == tid), None)
+        box = next((p for p in people if p["id"] == tid), None)
+        around = {p["id"] for p in people + self.visible() if p.get("label", "person") == "person"}
+        return (img, box) if box or len(around) <= 1 else (None, None)
 
     async def enroll(self, name, tid, correction=False):
         epoch = self.epoch
@@ -248,7 +295,9 @@ class Brain:
         vecs = []
         for _ in range(8):
             img, p = await self.look(tid)
-            v = await asyncio.to_thread(self.faces.embed, img, p) if p else None
+            v = await asyncio.to_thread(self.faces.embed, img, p)
+            if v is not None and vecs and float(v @ vecs[0]) < 0.3:
+                v = None                          # someone else's face got in
             if epoch != self.epoch:
                 return
             if v is not None:
@@ -257,7 +306,7 @@ class Brain:
                 break
             await asyncio.sleep(0.35)
         if len(vecs) < 2:
-            return await self.speak("I couldn't get a clear look at your face. Try coming closer, with more light.")
+            return await self.speak("I couldn't get a clear look at your face. Try standing a few feet back, facing me, with more light.")
         known = self.mem.person(name)
         pid, score, _ = self.mem.match(vecs[0])
         if pid and score >= self.cfg["face_match"] and not correction and (not known or known["id"] != pid):
@@ -266,7 +315,8 @@ class Brain:
         pid = self.mem.add_person(name)
         for v in vecs:
             self.mem.add_face(pid, v)
-        self.names[tid] = pid
+        now = self.subject()
+        self.names[now["id"] if now and tid not in [p["id"] for p in self.visible()] else tid] = pid
         self.mem.seen(pid, greeted=True)
         self.mem.event("learned", f"Learned {name}'s face", pid)
         await self.speak(f"Got it. I'll remember you, {name}.")
@@ -292,7 +342,7 @@ class Brain:
     async def identify(self, tid):
         """'match', 'unsure' or 'unknown' plus the person id. None means no clear face."""
         img, p = await self.look(tid)
-        v = await asyncio.to_thread(self.faces.embed, img, p) if p else None
+        v = await asyncio.to_thread(self.faces.embed, img, p)
         if v is None:
             return None, None
         pid, score, lead = self.mem.match(v)
@@ -302,7 +352,14 @@ class Brain:
             return "match", pid
         return ("unsure", pid) if pid and score >= self.cfg["face_unsure"] else ("unknown", None)
 
+    async def wait_for_someone(self, seconds=1.0):
+        """The phone loses people for a moment now and then, so don't give up at the first empty look."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not any(p.get("label", "person") == "person" for p in self.visible()):
+            await asyncio.sleep(0.05)
+
     async def who(self):
+        await self.wait_for_someone()
         people = sorted((p for p in self.visible() if p.get("label", "person") == "person"), key=lambda p: p["cx"])
         if not people:
             return await self.speak("I can't see anyone right now.")
@@ -349,15 +406,15 @@ class Brain:
         if facts:
             lines.append("Things you remember:\n" + "\n".join("- " + f["text"] for f in facts))
         if len(self.log) > 1:
-            lines.append("Recent conversation:\n" + "\n".join(f"{a}: {b}" for a, b in self.log[-7:-1]))
+            lines.append("Recent conversation:\n" + "\n".join(f"{a}: {b}" for a, b in self.log[-4:-1]))
         return "\n".join(lines)
 
-    async def think(self, text):
+    async def think(self, text, moving=False):
         epoch, self.thinking = self.epoch, True
         try:
             shot = await self.get_frame()
             img, people = shot if shot else (None, [])
-            d = await self.vlm.decide(self.http, text, img, people, self.context(text))
+            d = await self.vlm.decide(self.http, text, img, people, self.context(text), moving)
         finally:
             self.thinking = False
         if epoch != self.epoch:                   # a newer command or "stop" came in
