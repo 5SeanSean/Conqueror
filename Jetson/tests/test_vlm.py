@@ -9,7 +9,8 @@ from app.vlm import VLM
 
 
 def test_downloads_missing_model_and_reports_empty_answers():
-    have, seen = [], []
+    have, seen, bodies = [], [], []
+    people = [{"id": i, "cx": x, "cy": .5, "w": .2, "h": .5} for i, x in ((4, .3), (7, .7))]
     reply = {"content": "", "thinking": "Okay, the user..."}
 
     async def generate(r):
@@ -20,6 +21,7 @@ def test_downloads_missing_model_and_reports_empty_answers():
         seen.append(v.status); have.append((await r.json())["model"]); return web.json_response({"status": "success"})
 
     async def chat(r):
+        bodies.append(await r.json())
         return web.json_response({"message": dict(reply), "done_reason": "length"})
 
     async def go():
@@ -33,8 +35,16 @@ def test_downloads_missing_model_and_reports_empty_answers():
             assert "empty" in await v.describe(http, img)
             assert "empty" in (await v.decide(http, "now can you see", img, [], ""))["say"]
             reply["content"] = "A desk."; assert await v.describe(http, img) == "A desk."
+            # a question can never move the robot, whatever the model says
+            for q in ("what do you see", "hello", "who is that", "now can you see", "how do I look"):
+                reply["content"] = '{"action":"look_at","target":4,"say":"x"}'
+                assert (await v.decide(http, q, img, people, ""))["action"] == "answer" and "format" not in bodies[-1]
+            for q in ("track the guy in blue", "look at the person on the left", "Follow her"):
+                assert (await v.decide(http, q, img, people, ""))["target"] == 4
+                assert bodies[-1]["format"]["properties"]["target"]["enum"] == [4, 7, None]
+            reply["content"] = "A desk."; assert (await v.decide(http, "what do you see", img, people, ""))["say"] == "A desk."
             reply["content"] = json.dumps({"action": "answer", "target": None, "say": "Yes, a desk."})
-            assert (await v.decide(http, "now can you see", img, [], ""))["say"] == "Yes, a desk."
+            assert (await v.decide(http, "find my keys", img, [], ""))["say"] == "Yes, a desk."
             await run.cleanup()
             assert await v.describe(http, img) is None and v.status == "not running"
 

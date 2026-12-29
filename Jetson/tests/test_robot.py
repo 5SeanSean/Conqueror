@@ -174,6 +174,7 @@ def test_end_to_end(tmp_path, monkeypatch):
         async def chat(req):
             b = await req.json(); reqs.append(b); await asyncio.sleep(slow[0])
             text = b["messages"][1]["content"]
+            if "format" not in b: return web.json_response({"message": {"content": "An astronaut."}})
             ids = json.loads(text.split("People boxes: ")[1].split("\n")[0].replace("none", "[]"))
             d = {"action": "look_at", "target": ids[-1], "say": ""} if "wearing blue" in text else {"action": "answer", "target": None, "say": "An astronaut."}
             return web.json_response({"message": {"content": json.dumps(d)}})
