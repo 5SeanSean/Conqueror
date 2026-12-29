@@ -1,5 +1,6 @@
 """Decides what to do. Simple commands are handled here instantly; the rest goes to the vision model."""
 import asyncio, re, time
+from .labels import label_in
 from .motion import Motion
 
 STOP_RE = re.compile(r"\b(stop|halt|freeze|whoa|don'?t move|stay there)\b", re.I)
@@ -115,7 +116,7 @@ class Brain:
                      r"(?: (?:for )?(?:a|an|one|(\d+(?:\.\d+)?)) ?(?:seconds?|secs?|s|bit|little))?$", low)
         if m and (m[1] or low.startswith("back")) and (m[1] != "up" or low.startswith("back")):
             return await self.drive(m[1] or "back", float(m[2]) if m[2] else None)
-        m = re.match(r"(look at|track|watch|face|turn to|turn towards?|follow|come to) (.+)", raw, re.I)
+        m = re.match(r"(look at|look for|find|track|watch|face|turn to|turn towards?|follow|come to|go to) (.+)", raw, re.I)
         if m:
             mode = Motion.FOLLOW if m[1].lower() in ("follow", "come to") else Motion.LOOK
             if await self.go_to(mode, m[2].strip()):
@@ -176,6 +177,17 @@ class Brain:
             else:
                 self.ask("which", (mode, [p["id"] for p in people]))
                 await self.speak(f"I see {len(people)} people. Are you on the left or the right?")
+            return True
+        label = label_in(who)
+        if label:
+            found = [p for p in self.visible() if p.get("label") == label]
+            if not found:
+                await self.speak(f"I don't see {'an' if label[0] in 'aeiou' else 'a'} {label} right now.")
+            elif len(found) == 1:
+                await self.move(mode, found[0]["id"])
+            else:
+                self.ask("which", (mode, [p["id"] for p in found]))
+                await self.speak(f"I see {len(found)} of those. The one on the left or the right?")
             return True
         return False
 

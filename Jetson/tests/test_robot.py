@@ -175,7 +175,7 @@ def test_end_to_end(tmp_path, monkeypatch):
             b = await req.json(); reqs.append(b); await asyncio.sleep(slow[0])
             text = b["messages"][1]["content"]
             if "format" not in b: return web.json_response({"message": {"content": "An astronaut."}})
-            ids = json.loads(text.split("People boxes: ")[1].split("\n")[0].replace("none", "[]"))
+            ids = b["format"]["properties"]["target"]["enum"][:-1]
             d = {"action": "look_at", "target": ids[-1], "say": ""} if "wearing blue" in text else {"action": "answer", "target": None, "say": "An astronaut."}
             return web.json_response({"message": {"content": json.dumps(d)}})
         fake = web.Application(); fake.router.add_post("/api/chat", chat)
@@ -207,6 +207,14 @@ def test_end_to_end(tmp_path, monkeypatch):
             await ph.ask("track that guy", "left or the right"); await ph.ask("left", "Tracking")
             assert await until(lambda: ard.pan < 80)
             await ph.ask("stop", "Stopped"); bot.motion.pan = 0
+
+            # objects from the phone: tracked by name, never mixed up with people
+            ph.people = [{**here, "id": 80}, {"id": 90, "cx": 0.9, "cy": 0.6, "w": 0.1, "h": 0.2, "label": "chair"}]
+            assert await until(lambda: [p["label"] for p in bot.brain.visible()] == ["person", "chair"])
+            await ph.ask("track me", "Tracking"); assert bot.motion.target != 90
+            await ph.ask("find the fridge", "don't see a refrigerator"); await ph.ask("track the chair", "Tracking the chair")
+            assert bot.motion.target == 90 and await until(lambda: ard.pan > 100)
+            await ph.ask("stop", "Stopped"); bot.motion.pan = 0; ph.people = [here]
 
             # driving: capped, distance checked, STOP is instant
             c["allow_driving"] = True

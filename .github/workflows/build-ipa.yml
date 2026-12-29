@@ -10,6 +10,10 @@ jobs:
         working-directory: PersonArrows
     steps:
       - uses: actions/checkout@v4
+      - name: Check the object model finds a cup
+        run: |
+          swiftc -O Sources/ObjectFinder.swift ModelCheck/main.swift -o "$RUNNER_TEMP/modelcheck"
+          "$RUNNER_TEMP/modelcheck" .
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -19,6 +23,7 @@ jobs:
       - name: Package .ipa
         run: |
           APP_DIR="$RUNNER_TEMP/PersonArrows.xcarchive/Products/Applications"
+          ls -d "$APP_DIR/PersonArrows.app/ObjectDetector.mlmodelc"   # fails if the model isn't in the app
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP_DIR/PersonArrows.app" "$RUNNER_TEMP/Payload/"
           mkdir -p "$GITHUB_WORKSPACE/out"

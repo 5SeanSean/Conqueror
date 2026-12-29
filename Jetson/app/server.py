@@ -69,7 +69,7 @@ class Robot:
     def on_phone(self, m):
         kind = m.get("type")
         if kind == "people":
-            people = [p for p in map(clean, (m.get("people") or [])[:20]) if p]
+            people = [p for p in map(clean, (m.get("people") or [])[:40]) if p]
             if isinstance(m.get("fov"), (int, float)) and 5 < m["fov"] < 130:
                 self.fov = float(m["fov"])
             self.brain.on_people(self.tracker.update(people, time.monotonic()))
@@ -81,7 +81,7 @@ class Robot:
             fut = self.waiting.get(m.get("id"))
             if fut and not fut.done():
                 img = cv2.imdecode(np.frombuffer(base64.b64decode(m.get("jpeg", "")), np.uint8), cv2.IMREAD_COLOR)
-                people = [p for p in map(clean, (m.get("people") or [])[:20]) if p]
+                people = [p for p in map(clean, (m.get("people") or [])[:40]) if p]
                 fut.set_result((img, self.tracker.label(people)) if img is not None else None)
 
     def on_video(self, data):

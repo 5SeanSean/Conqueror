@@ -86,7 +86,8 @@ struct OverlayView: View {
 
     @ViewBuilder private func boxView(_ p: PersonBox, _ rect: CGRect) -> some View {
         let isHead = p.kind == .head
-        let c: Color = p.held ? .yellow : (isHead ? .cyan : .green)
+        let isObject = p.kind == .object
+        let c: Color = p.held ? .yellow : (isObject ? .orange : (isHead ? .cyan : .green))
         RoundedRectangle(cornerRadius: isHead ? 6 : 10)
             .stroke(c, lineWidth: isHead ? 2 : 3)
             .frame(width: max(0, rect.width), height: max(0, rect.height))
@@ -98,7 +99,7 @@ struct OverlayView: View {
                 .background(c).cornerRadius(4)
                 .position(x: rect.midX, y: rect.maxY + 9)
         } else {
-            Text("~" + String(format: "%.1f", p.distance) + " m")
+            Text(isObject ? p.label : "~" + String(format: "%.1f", p.distance) + " m")
                 .font(.caption).bold().foregroundColor(.black)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(c).cornerRadius(6)
@@ -127,6 +128,7 @@ struct OverlayView: View {
         let headCount = cam.people.filter { $0.kind == .head }.count
         let personWord: String = bodies.count == 1 ? "person" : "people"
         let headWord: String = headCount == 1 ? "head" : "heads"
+        let objects = cam.people.filter { $0.kind == .object }.map { $0.label }.sorted().joined(separator: ", ")
         let title: String = "\(bodies.count) \(personWord), \(headCount) \(headWord)"
         let front = cam.isFront
         return VStack(alignment: .leading, spacing: 3) {
@@ -135,6 +137,9 @@ struct OverlayView: View {
             ForEach(bodies) { p in
                 Text(Self.describe(p, front))
                     .font(.caption).foregroundColor(.white.opacity(0.9))
+            }
+            if !objects.isEmpty {
+                Text(objects).font(.caption).foregroundColor(.orange)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

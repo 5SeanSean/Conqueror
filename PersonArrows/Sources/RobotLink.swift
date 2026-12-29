@@ -4,7 +4,7 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// One person as sent to the Jetson: 0..1 of the upright, unmirrored picture, top-left origin.
+/// One person or object as sent to the Jetson: 0..1 of the upright, unmirrored picture, top-left origin.
 struct LinkPerson {
     var id: Int
     var cx: Double
@@ -12,8 +12,9 @@ struct LinkPerson {
     var w: Double
     var h: Double
     var held: Bool
+    var label: String
 
-    var json: [String: Any] { ["id": id, "cx": cx, "cy": cy, "w": w, "h": h, "held": held] }
+    var json: [String: Any] { ["id": id, "cx": cx, "cy": cy, "w": w, "h": h, "held": held, "label": label] }
 }
 
 /// The connection to the robot app on the Jetson. Everything here runs on the main thread
@@ -24,7 +25,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     @Published var status: Status = .off
     @Published var lastSaid = ""
-    @Published var host = UserDefaults.standard.string(forKey: "robotHost") ?? ""
+    static let DEFAULT_HOST = "10.0.0.76"
+    @Published var host = RobotLink.savedHost
     @Published var token = UserDefaults.standard.string(forKey: "robotToken") ?? ""
     @Published private(set) var speaking = false
 
@@ -54,6 +56,11 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         voice.delegate = self
     }
 
+    private static var savedHost: String {
+        let h = UserDefaults.standard.string(forKey: "robotHost") ?? ""
+        return h.isEmpty ? DEFAULT_HOST : h
+    }
+
     var isConnected: Bool { status == .connected }
 
     // MARK: - Connecting
@@ -61,9 +68,10 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     func connect() {
         host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.isEmpty { host = RobotLink.DEFAULT_HOST }
         UserDefaults.standard.set(host, forKey: "robotHost")
         UserDefaults.standard.set(token, forKey: "robotToken")
-        guard !host.isEmpty, !token.isEmpty else { status = .failed("Enter the address and token"); return }
+        guard !token.isEmpty else { status = .failed("Enter the token"); return }
         wanted = true
         open()
     }

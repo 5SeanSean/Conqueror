@@ -7,7 +7,7 @@ import simd
 
 enum TorchSetting: String { case auto = "AUTO", on = "ON", off = "OFF" }
 
-enum BoxKind { case body, head }
+enum BoxKind { case body, head, object }
 
 /// One detected box as drawn: normalized 0..1, TOP-LEFT origin, image space (unmirrored).
 struct PersonBox: Identifiable, Equatable {
@@ -20,6 +20,7 @@ struct PersonBox: Identifiable, Equatable {
     var distance: Double
     var posture: String
     var held: Bool
+    var label: String = ""     // what an object is
 }
 
 /// Pinhole camera model tying normalized image coords to world directions.
@@ -129,12 +130,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         private static var count = 0
         let id = UUID()
         let num: Int                 // short ID for the robot
+        let label: String
         var raw: CGRect              // latest detection, before smoothing
         let kind: BoxKind
         var cx: CGFloat; var cy: CGFloat; var w: CGFloat; var h: CGFloat
         var lastSeen: Date
         var worldDir: SIMD3<Double>?
-        init(_ kind: BoxKind, _ r: CGRect) {
+        init(_ kind: BoxKind, _ r: CGRect, label: String = "") {
+            self.label = label
             self.kind = kind
             Track.count += 1
             num = Track.count
@@ -143,7 +146,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             lastSeen = Date()
         }
         var rect: CGRect { CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h) }
-        func isHeld(_ now: Date) -> Bool { now.timeIntervalSince(lastSeen) > 0.2 }
+        func isHeld(_ now: Date) -> Bool { now.timeIntervalSince(lastSeen) > (kind == .object ? 0.4 : 0.2) }
     }
     private var tracks: [Track] = []
 
@@ -153,6 +156,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         return r
     }()
     private let faceRequest = VNDetectFaceRectanglesRequest()
+    private lazy var objectFinder = ObjectFinder()
+    private var lastObjectRun = Date.distantPast
     private let poseRequest = VNDetectHumanBodyPoseRequest()
 
     var model: CameraModel {
@@ -311,6 +316,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: orientation, options: [:])
         var bodies: [CGRect] = []
         var heads: [CGRect] = []
+        var objects: [FoundObject]? = nil      // nil = not looked for in this frame
+        if let finder = objectFinder, Date().timeIntervalSince(lastObjectRun) >= ObjectFinder.INTERVAL {
+            lastObjectRun = Date()
+            if (try? handler.perform([finder.request])) != nil { objects = finder.results }
+        }
         do {
             try handler.perform([bodyRequest, faceRequest, poseRequest])
             bodies = (bodyRequest.results ?? []).map { Self.topLeft($0.boundingBox) }
@@ -321,7 +331,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         if let b = Self.readBrightness(sampleBuffer) { onBrightness(b) }
         DispatchQueue.main.async {
             self.imageAspect = aspect
-            self.updateTracks(bodies: bodies, heads: heads)
+            self.updateTracks(bodies: bodies, heads: heads, objects: objects)
             self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg)
         }
     }
@@ -331,14 +341,15 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         2 * atan(tan(fovDeg * .pi / 360) * Double(imageAspect)) * 180 / .pi
     }
 
-    /// Body boxes for the robot, always unmirrored. Live boxes use the raw detection so they match the picture.
+    /// People and objects for the robot, always unmirrored. Live boxes use the raw detection so they match the picture.
     private func linkPeople(mirrored: Bool) -> [LinkPerson] {
         let now = Date()
-        return tracks.filter { $0.kind == .body }.map { t in
+        return tracks.filter { $0.kind != .head }.map { t in
             let held = t.isHeld(now)
             let r = held ? t.rect : t.raw
             return LinkPerson(id: t.num, cx: Double(mirrored ? 1 - r.midX : r.midX), cy: Double(r.midY),
-                              w: Double(r.width), h: Double(r.height), held: held)
+                              w: Double(r.width), h: Double(r.height), held: held,
+                              label: t.kind == .object ? t.label : "person")
         }
     }
 
@@ -488,11 +499,17 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
 
     // MARK: - Tracking
 
-    private func updateTracks(bodies: [CGRect], heads: [CGRect]) {
+    private func updateTracks(bodies: [CGRect], heads: [CGRect], objects: [FoundObject]?) {
         let now = Date()
         let m = model
         match(.body, bodies, now, m)
         match(.head, heads, now, m)
+        if let found = objects {
+            let gone = tracks.filter { $0.kind == .object }.map { $0.label }
+            for label in Set(found.map { $0.label } + gone) {
+                match(.object, found.filter { $0.label == label }.map { $0.rect }, now, m, label: label)
+            }
+        }
 
         // A held (interpolated) box that overlaps a live box of the same kind is a
         // duplicate of a re-found person: drop it.
@@ -500,7 +517,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         tracks.removeAll { t in
             guard t.isHeld(now) else { return false }
             return live.contains { l in
-                l.kind == t.kind && (Self.iou(l.rect, t.rect) > CameraManager.DEDUPE_IOU
+                l.kind == t.kind && l.label == t.label && (Self.iou(l.rect, t.rect) > CameraManager.DEDUPE_IOU
                                      || l.rect.contains(CGPoint(x: t.cx, y: t.cy)))
             }
         }
@@ -512,8 +529,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
 
     /// Globally greedy nearest-first matching of detections to existing tracks.
-    private func match(_ kind: BoxKind, _ raws: [CGRect], _ now: Date, _ m: CameraModel) {
-        let ts = tracks.filter { $0.kind == kind }
+    private func match(_ kind: BoxKind, _ raws: [CGRect], _ now: Date, _ m: CameraModel, label: String = "") {
+        let ts = tracks.filter { $0.kind == kind && $0.label == label }
         var pairs: [(d: CGFloat, t: Int, r: Int)] = []
         for (ti, t) in ts.enumerated() {
             for (ri, r) in raws.enumerated() {
@@ -543,7 +560,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             t.worldDir = m.world(u: Double(t.cx), v: Double(t.cy))
         }
         for (ri, r) in raws.enumerated() where !usedR.contains(ri) {
-            let t = Track(kind, r)
+            let t = Track(kind, r, label: label)
             t.worldDir = m.world(u: Double(t.cx), v: Double(t.cy))
             tracks.append(t)
         }
@@ -571,9 +588,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 posture = ratio > 1.6 ? "upright" : (ratio > 1.0 ? "partial" : "close")
             case .head:
                 dist = CameraManager.HEAD_HEIGHT_M * f / hf
+            case .object:
+                dist = 0
             }
             return PersonBox(id: t.id, kind: t.kind, cx: t.cx, cy: t.cy, w: t.w, h: t.h,
-                             distance: dist, posture: posture, held: t.isHeld(now))
+                             distance: dist, posture: posture, held: t.isHeld(now), label: t.label)
         }
     }
 }

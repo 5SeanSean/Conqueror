@@ -16,6 +16,7 @@ the new one doesn't start. `data/` (token, faces, memory) and `models/` are neve
 
 ## Say or type
 track me · follow me · go forward · turn left · stop · this is Sam · who is this · track Sam · no, that's Alex ·
+track the chair · find the fridge ·
 remember that the fridge is in the kitchen · forget Sam · who do you know.
 Anything else goes to the vision model, e.g. "look at the person wearing blue".
 

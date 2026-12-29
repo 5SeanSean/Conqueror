@@ -37,7 +37,11 @@ Nano, add a tiny networking layer that serializes that array (direction +
 boxHeight per person) and sends it over BLE/WiFi/USB. The phone keeps doing the
 vision; the Nano just consumes positions.
 
+## Objects
+Orange boxes come from a small YOLO model (`Models/ObjectDetector.mlpackage`, YOLO11n from Ultralytics, AGPL-3.0 license).
+The GitHub build runs it on `ModelCheck/cup.jpg` and fails if it can't find the cup.
+
 ## Connecting to the robot
-Tap **Connect robot**, enter the Jetson's address and token (`robot status` shows both), and allow local network access.
+Tap **Connect robot**, enter the token (`robot token` shows it). The address is already filled in as 10.0.0.76, and allow local network access.
 It then sends people and live video, and speaks the robot's replies. Tap the mic to talk: "Robot, follow me".
 "Stop" works without saying "robot" first. The protocol is in the Jetson app's README.

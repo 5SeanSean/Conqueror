@@ -25,6 +25,8 @@ class Tracker:
         pairs = []
         for i, p in enumerate(people):
             for tid, (t, _) in self.tracks.items():
+                if p.get("label") != t.get("label"):
+                    continue
                 d = ((p["cx"] - t["cx"]) ** 2 + (p["cy"] - t["cy"]) ** 2) ** 0.5 + 0.5 * abs(p["h"] - t["h"])
                 if d <= self.max_jump:
                     pairs.append((d, i, tid))
