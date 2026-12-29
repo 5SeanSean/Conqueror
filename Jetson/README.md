@@ -20,7 +20,7 @@ track the chair · find the fridge ·
 remember that the fridge is in the kitchen · forget Sam · who do you know.
 Anything else goes to the model, which picks one tool (`app/tools.py`): remember a person or fact, forget, track, follow,
 drive, stop, who is this, describe, or chat. Code checks the choice against the words, then does it. Saving faces and
-deleting always ask first. `robot test-ai` scores the picks on 54 messages; `robot test-ai qwen3-vl:4b-instruct` tries a bigger model.
+deleting always ask first. `robot test-ai` scores the picks on 55 messages; `robot test-ai qwen3-vl:4b-instruct` tries a bigger model.
 
 ## The tank
 Plug the Uno into the Jetson by USB, with the shield's switch on the upload side so the camera board isn't on the

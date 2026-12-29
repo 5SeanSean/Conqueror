@@ -22,7 +22,7 @@ struct OverlayView: View {
                     descriptionPanel
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, 120)
+                .padding(.top, 230)      // below the robot captions
                 .padding(.horizontal, 12)
                 .padding(.bottom, 200)
             }

@@ -26,7 +26,7 @@ EXAMPLES = [
     ("stick with the lady in the red coat", "follow", "the lady in the red coat"), ("come along with me", "follow", "me"),
     ("scoot up a bit", "drive", "forward"), ("okay that's enough", "stop", ""),
     ("have we met before?", "who_is_this", ""), ("is the door open?", "describe", ""), ("what color is this shirt", "describe", ""),
-    ("where did I leave the scissors?", "chat", ""), ("how do you follow people?", "chat", ""), ("good morning", "chat", ""),
+    ("where did I leave the scissors?", "chat", ""), ("how do you follow people?", "chat", ""), ("what are you made of?", "chat", ""), ("good morning", "chat", ""),
 ]
 SYSTEM = ("You sort messages sent to a small home robot. Pick the one tool that fits what the user wants. Reply only with JSON.\n"
           + "\n".join(f"{k}: {v}" for k, v in TOOLS.items())

@@ -7,6 +7,9 @@ DATA = Path(os.environ.get("ROBOT_DATA", ROOT / "data"))
 
 DEFAULTS = {
     "name": "Robot",
+    # What it knows about itself. Edit with: robot config
+    "about": "Your body is an ELEGOO Conqueror robot tank with two tracks, driven by an Arduino Uno. Your brain is an "
+             "NVIDIA Jetson Orin Nano Super. An iPhone 12 is your eyes, ears and voice. Sean built you.",
     "port": 8765,
     "token": "",
     # The tracks don't move at all until you turn this on. Panning the head always works.

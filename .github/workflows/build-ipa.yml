@@ -15,6 +15,10 @@ jobs:
         run: |
           swiftc -O Sources/ObjectFinder.swift ModelCheck/main.swift -o "$RUNNER_TEMP/modelcheck"
           "$RUNNER_TEMP/modelcheck" .
+      - name: Check the wake word
+        run: |
+          swiftc Sources/Wake.swift ModelCheck/wake/main.swift -o "$RUNNER_TEMP/wake"
+          "$RUNNER_TEMP/wake"
       - name: Check the cable link
         run: |
           swiftc -O Sources/CableServer.swift ModelCheck/cable/main.swift -o "$RUNNER_TEMP/cable"

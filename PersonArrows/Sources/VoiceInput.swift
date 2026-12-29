@@ -16,7 +16,6 @@ final class VoiceInput: NSObject, ObservableObject {
     private(set) var wanted = UserDefaults.standard.object(forKey: "micWanted") as? Bool ?? true
     private var needsName: Bool { UserDefaults.standard.bool(forKey: "needsName") }
 
-    static let WAKE = "robot"
     static let PAUSE = 1.1          // seconds of silence that end a command
     static let ANSWER_WINDOW = 8.0  // seconds after the robot speaks when no wake word is needed
 
@@ -177,8 +176,8 @@ final class VoiceInput: NSObject, ObservableObject {
     private func finish(_ text: String) {
         defer { listen() }
         guard !stopSent else { return }
-        if let r = text.range(of: VoiceInput.WAKE, options: .caseInsensitive) {
-            let command = text[r.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
+        let (named, command) = Wake.split(text)
+        if named {
             if command.isEmpty { answerUntil = Date().addingTimeInterval(VoiceInput.ANSWER_WINDOW) } else { link?.sendSpeech(command) }
         } else if link?.waiting != true, !needsName || Date() < answerUntil {    // noise mustn't cancel an answer
             link?.sendSpeech(text)

@@ -25,6 +25,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     @Published var status: Status = .off
     @Published var lastSaid = ""
+    @Published private(set) var lastAsked = ""        // exactly what was sent
     @Published private(set) var waiting = false      // sent something, no answer yet
     /// True while the mic is running, so speaking doesn't switch it off.
     var micOn = false
@@ -200,6 +201,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     func sendSpeech(_ text: String) {
         guard isConnected else { return }
         waiting = true
+        lastAsked = text
         asked += 1
         let mine = asked
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in

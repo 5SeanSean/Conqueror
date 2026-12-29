@@ -54,6 +54,7 @@ struct RobotBar: View {
     private var caption: String {
         if !voice.problem.isEmpty { return voice.problem }
         if voice.on && !voice.hearing.isEmpty { return "You: " + voice.hearing }
+        if link.waiting { return "You: " + link.lastAsked }
         return link.lastSaid.isEmpty ? "" : "Robot: " + link.lastSaid
     }
 

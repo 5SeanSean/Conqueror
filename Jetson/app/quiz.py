@@ -27,6 +27,7 @@ QUIZ = [
     ("what am I holding", "describe", ""), ("does this shirt look good", "describe chat", ""), ("is anyone behind me", "describe", ""),
     ("hello", "chat", ""), ("whats 1+1", "chat", ""), ("tell me a joke", "chat", ""), ("what can you do", "chat", ""),
     ("where are my keys", "chat describe", ""), ("I'm tired", "chat", ""), ("thanks", "chat", ""), ("can you follow people?", "chat", ""),
+    ("do you know what model your robot body is", "chat", ""),
 ]
 
 
