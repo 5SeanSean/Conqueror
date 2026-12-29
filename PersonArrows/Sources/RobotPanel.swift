@@ -49,7 +49,7 @@ struct RobotBar: View {
         switch link.status {
         case .off: return "Connect robot"
         case .connecting: return "Connecting"
-        case .connected: return "Robot connected"
+        case .connected: return link.byCable ? "Connected by cable" : "Connected by Wi-Fi"
         case .failed(let why): return why
         }
     }
@@ -71,13 +71,13 @@ struct RobotSettings: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(footer: Text("Run \"robot status\" on the Jetson to see both.")) {
+                Section(footer: Text("Only needed for Wi-Fi. Run \"robot status\" on the Jetson to see both. With a cable, just plug in.")) {
                     TextField("Jetson address, like 10.0.0.76", text: $link.host)
                         .keyboardType(.URL).autocapitalization(.none).disableAutocorrection(true)
                     SecureField("Token", text: $link.token)
                 }
                 Section {
-                    Button("Connect") { link.connect(); dismiss() }
+                    Button("Connect") { link.listenForCable(); link.connect(); dismiss() }
                     if link.status != .off {
                         Button("Disconnect", role: .destructive) { link.disconnect(); dismiss() }
                     }

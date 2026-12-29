@@ -1,10 +1,11 @@
 name: Build unsigned IPA
 on:
   push:
+    paths: ["PersonArrows/**", ".github/workflows/build-ipa.yml"]
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # the Apple-chip runners have had long queues
     defaults:
       run:
         working-directory: PersonArrows
@@ -14,6 +15,11 @@ jobs:
         run: |
           swiftc -O Sources/ObjectFinder.swift ModelCheck/main.swift -o "$RUNNER_TEMP/modelcheck"
           "$RUNNER_TEMP/modelcheck" .
+      - name: Check the cable link
+        run: |
+          swiftc -O Sources/CableServer.swift ModelCheck/cable/main.swift -o "$RUNNER_TEMP/cable"
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q aiohttp
+          "$RUNNER_TEMP/v/bin/python" ModelCheck/cable/check.py "$RUNNER_TEMP/cable"
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project

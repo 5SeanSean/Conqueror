@@ -5,7 +5,7 @@ import aiohttp
 from aiohttp import web, WSMsgType
 import cv2
 import numpy as np
-from . import config
+from . import cable, config
 from .brain import Brain
 from .drive import Drive
 from .faces import Faces
@@ -26,6 +26,7 @@ class Robot:
         self.brain = Brain(cfg, self.mem, Faces(), self.vlm, self.motion, self.get_frame, self.say, self.drive.distance)
         self.body, self.tasks, self.fov = None, set(), 40.0
         self.warming = None
+        self.by_cable, self.cable_note = False, ""
         self.busy, self.latest, self.describing, self.scene = set(), None, False, ""
 
     def spawn(self, coro):
@@ -143,8 +144,35 @@ class Robot:
         if not ok:
             await ws.close(code=4001, message=b"wrong token")
             return ws
+        await self.talk(ws, is_phone)
+        return ws
+
+    async def cable_loop(self):
+        """Whenever an iPhone with the app open is plugged in, use the cable. It takes over from Wi-Fi."""
+        while True:
+            try:
+                async with cable.bridge() as port:
+                    ws = await asyncio.wait_for(self.brain.http.ws_connect(
+                        f"ws://127.0.0.1:{port}/", heartbeat=5, max_msg_size=6 * 1024 * 1024), 8)
+                    self.cable_note = ""
+                    log.info("phone connected by cable")
+                    try:
+                        await self.talk(ws, True, by_cable=True)
+                    finally:
+                        await ws.close()
+            except cable.NoPhone as e:
+                self.cable_note = str(e)
+            except (aiohttp.ClientError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError) as e:
+                self.cable_note = f"cable problem: {type(e).__name__}"
+            except Exception:
+                log.exception("cable link failed")
+            await asyncio.sleep(2)
+
+    async def talk(self, ws, is_phone, by_cable=False):
+        """Everything after connecting, the same for the dashboard, a phone on Wi-Fi and a phone on the cable."""
         await self.send(ws, {"type": "welcome", "name": self.cfg["name"]})
         if is_phone:
+            self.by_cable = by_cable
             old, self.phone = self.phone, ws
             if old:
                 self.spawn(old.close(code=4002, message=b"another phone connected"))
@@ -172,11 +200,10 @@ class Robot:
                 self.phone = self.latest = None
                 self.stop()
                 log.info("phone disconnected, stopped")
-        return ws
 
     def state(self):
         b = self.brain
-        return {"type": "state", "phone": bool(self.phone), "arduino": self.drive.status, "vlm": self.vlm.status,
+        return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
                 "reason": self.motion.reason, "pan": round(self.motion.pan), "body": self.body[0] if self.body else None,
                 "distance": self.drive.distance(), "driving_on": self.cfg["allow_driving"],
@@ -235,7 +262,7 @@ def make_app(robot):
     async def life(app):
         async with aiohttp.ClientSession() as http:
             robot.brain.http = http
-            loops = [asyncio.create_task(robot.motor_loop()), asyncio.create_task(robot.slow_loop())]
+            loops = [asyncio.create_task(robot.motor_loop()), asyncio.create_task(robot.slow_loop()), asyncio.create_task(robot.cable_loop())]
             yield
             for t in loops + list(robot.tasks):
                 t.cancel()

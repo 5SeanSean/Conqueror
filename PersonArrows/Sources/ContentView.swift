@@ -56,7 +56,11 @@ struct ContentView: View {
             cam.link = link
             voice.attach(link)
             cam.start()
+            link.listenForCable()
             if !link.host.isEmpty && !link.token.isEmpty { link.connect() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            link.listenForCable()
         }
         .onDisappear { cam.stop() }
         .onChange(of: cam.screenLight > 0) { on in

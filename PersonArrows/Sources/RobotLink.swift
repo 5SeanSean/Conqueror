@@ -29,6 +29,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     @Published var host = RobotLink.savedHost
     @Published var token = UserDefaults.standard.string(forKey: "robotToken") ?? ""
     @Published private(set) var speaking = false
+    @Published private(set) var byCable = false
 
     /// Called when the robot says something, so the mic can listen for an answer.
     var onSay: (() -> Void)?
@@ -37,6 +38,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     static let VIDEO_HZ = 10.0
     static let VIDEO_LONG_SIDE: CGFloat = 640
 
+    private let cable = CableServer()
     private var session: URLSession!
     private var socket: URLSessionWebSocketTask?
     private var wanted = false
@@ -54,7 +56,24 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         super.init()
         session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         voice.delegate = self
+        cable.onOpen = { [weak self] in
+            guard let self = self else { return }
+            self.drop()                         // the cable replaces Wi-Fi
+            self.byCable = true
+            self.status = .connecting
+        }
+        cable.onText = { [weak self] text in self?.handle(text) }
+        cable.onClose = { [weak self] in
+            guard let self = self, self.byCable else { return }
+            self.byCable = false
+            self.drop()
+            self.status = .off
+            if self.wanted { self.open() }
+        }
     }
+
+    /// Also called when the app comes back to the front, because iOS closes listeners in the background.
+    func listenForCable() { if !byCable { cable.start() } }
 
     private static var savedHost: String {
         let h = UserDefaults.standard.string(forKey: "robotHost") ?? ""
@@ -73,11 +92,13 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         UserDefaults.standard.set(token, forKey: "robotToken")
         guard !token.isEmpty else { status = .failed("Enter the token"); return }
         wanted = true
-        open()
+        if !byCable { open() }
     }
 
     func disconnect() {
         wanted = false
+        cable.stop()
+        byCable = false
         drop()
         status = .off
     }
@@ -92,6 +113,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     }
 
     private func open() {
+        guard !byCable else { return }
         drop()
         let address = host.contains(":") ? host : host + ":8765"
         guard let url = URL(string: "ws://" + address + "/phone") else { status = .failed("Bad address"); return }
@@ -159,8 +181,9 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     // MARK: - Sending
 
     private func send(_ m: [String: Any]) {
-        guard let s = socket, let d = try? JSONSerialization.data(withJSONObject: m),
-              let text = String(data: d, encoding: .utf8) else { return }
+        guard let d = try? JSONSerialization.data(withJSONObject: m) else { return }
+        if byCable { cable.send(d, text: true); return }
+        guard let s = socket, let text = String(data: d, encoding: .utf8) else { return }
         s.send(.string(text)) { _ in }
     }
 
@@ -214,7 +237,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     /// 4-byte big-endian length, JSON with this picture's boxes, then the JPEG.
     private func sendVideo(_ jpeg: Data, _ people: [[String: Any]]) {
-        guard let s = socket, let head = try? JSONSerialization.data(withJSONObject: ["people": people]) else {
+        guard let head = try? JSONSerialization.data(withJSONObject: ["people": people]) else {
             videoInFlight = false
             return
         }
@@ -222,6 +245,11 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         var packet = Data(bytes: &length, count: 4)
         packet.append(head)
         packet.append(jpeg)
+        if byCable {
+            cable.send(packet, text: false) { [weak self] in self?.videoInFlight = false }
+            return
+        }
+        guard let s = socket else { videoInFlight = false; return }
         s.send(.data(packet)) { [weak self] _ in
             DispatchQueue.main.async { if s === self?.socket { self?.videoInFlight = false } }
         }

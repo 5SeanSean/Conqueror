@@ -40,6 +40,9 @@ and live video as binary: 4-byte big-endian length, that many bytes of JSON `{"p
 An optional `label` ("chair") lists other objects.
 
 Jetson sends `{"type":"say","text":"..."}`, `{"type":"request_frame","id":7}` and `{"type":"video","on":true}`.
+**By cable:** plug the iPhone into the Jetson, tap Trust, and open the app. The Jetson finds it through `usbmuxd` and
+connects to port 8766 inside the phone. It's the same protocol, with no token, and it takes over from Wi-Fi.
+
 Coordinates are 0-1 of the upright image, origin **top left** (Apple Vision uses bottom left, so flip y).
 cx, cy is the box centre. An integer `"id"` per person is optional; without it the Jetson tracks people itself.
 The token and pictures travel unencrypted, so use this on a network you trust.

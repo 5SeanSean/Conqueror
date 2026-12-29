@@ -5,7 +5,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 [ "$(id -u)" -ne 0 ] || { echo "Run this as your normal user, without sudo."; exit 1; }
 echo "== Packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq python3-venv curl
+sudo apt-get install -y -qq python3-venv curl usbmuxd
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
