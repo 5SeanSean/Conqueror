@@ -1,8 +1,9 @@
 """The vision model, through Ollama. It picks an action from a fixed list; it never touches the motors."""
-import base64, json
+import base64, json, logging
 import aiohttp
 import cv2
 
+log = logging.getLogger("robot")
 ACTIONS = ["look_at", "follow", "answer", "ask", "refuse"]
 SCHEMA = {"type": "object", "required": ["action", "target", "say"], "properties": {
     "action": {"type": "string", "enum": ACTIONS},
@@ -51,15 +52,49 @@ class VLM:
         self.cfg, self.status = cfg, "starting"
 
     async def warm_up(self, http):
-        """Load the model once and keep it loaded."""
+        """Load the model once and keep it loaded. Downloads it first if it's missing."""
+        name = self.cfg["vlm_model"]
+        load = {"model": name, "keep_alive": -1, "options": {"num_ctx": 4096}}
         try:
-            async with http.post(self.cfg["vlm_url"] + "/api/generate", timeout=aiohttp.ClientTimeout(total=180),
-                                 json={"model": self.cfg["vlm_model"], "keep_alive": -1,
-                                       "options": {"num_ctx": 4096}}) as r:
-                self.status = "ready" if r.status == 200 else f"not ready: {(await r.text())[:120]}"
+            for attempt in range(2):
+                async with http.post(self.cfg["vlm_url"] + "/api/generate", json=load,
+                                     timeout=aiohttp.ClientTimeout(total=180)) as r:
+                    if r.status == 200:
+                        self.status = "ready"
+                        return True
+                    why = (await r.text())[:120]
+                    if r.status != 404 or attempt:
+                        break
+                self.status = f"downloading {name}, this can take a while"
+                log.info("vision model: %s", self.status)
+                async with http.post(self.cfg["vlm_url"] + "/api/pull", json={"model": name, "stream": False},
+                                     timeout=aiohttp.ClientTimeout(total=3600)) as r:
+                    if r.status != 200:
+                        why = (await r.text())[:120]
+                        break
+            self.status = f"not ready: {why}"
         except (aiohttp.ClientError, TimeoutError, OSError):
             self.status = "not running"
-        return self.status == "ready"
+        return False
+
+    async def answer(self, http, body):
+        """The model's reply text, or None if it couldn't be reached. Empty replies are logged with the reason."""
+        try:
+            async with http.post(self.cfg["vlm_url"] + "/api/chat", json=body,
+                                 timeout=aiohttp.ClientTimeout(total=self.cfg["vlm_timeout_s"])) as r:
+                if r.status != 200:
+                    self.status = f"error: {(await r.text())[:120]}"
+                    return None
+                d = await r.json()
+        except (aiohttp.ClientError, TimeoutError, OSError, ValueError):
+            self.status = "not running"
+            return None
+        self.status = "ready"
+        text = ((d.get("message") or {}).get("content") or "").strip()
+        if not text:
+            log.warning("vision model gave an empty answer (stopped because: %s, thought for %d characters)",
+                        d.get("done_reason"), len((d.get("message") or {}).get("thinking") or ""))
+        return text
 
     async def describe(self, http, img):
         """One sentence about the scene, for the dashboard."""
@@ -69,12 +104,8 @@ class VLM:
                 "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 60},
                 "messages": [{"role": "user", "content": "Describe this scene in one short sentence.",
                               "images": [base64.b64encode(jpg).decode()]}]}
-        try:
-            async with http.post(self.cfg["vlm_url"] + "/api/chat", json=body,
-                                 timeout=aiohttp.ClientTimeout(total=self.cfg["vlm_timeout_s"])) as r:
-                return (await r.json())["message"]["content"].strip()[:300] if r.status == 200 else None
-        except (aiohttp.ClientError, TimeoutError, OSError, KeyError, ValueError):
-            return None
+        text = await self.answer(http, body)
+        return text[:300] if text else "The vision model gave an empty answer." if text == "" else None
 
     async def decide(self, http, text, img, people, context):
         ids = [p["id"] for p in people]
@@ -88,14 +119,7 @@ class VLM:
         body = {"model": self.cfg["vlm_model"], "stream": False, "keep_alive": -1, "format": SCHEMA, "think": False,
                 "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 200},
                 "messages": [{"role": "system", "content": SYSTEM.format(name=self.cfg["name"])}, msg]}
-        try:
-            async with http.post(self.cfg["vlm_url"] + "/api/chat", json=body,
-                                 timeout=aiohttp.ClientTimeout(total=self.cfg["vlm_timeout_s"])) as r:
-                if r.status != 200:
-                    self.status = f"error: {(await r.text())[:120]}"
-                    return None
-                self.status = "ready"
-                return check((await r.json())["message"]["content"], ids)
-        except (aiohttp.ClientError, TimeoutError, OSError, KeyError, ValueError):
-            self.status = "not running"
-            return None
+        text = await self.answer(http, body)
+        if text == "":
+            return {"action": "answer", "target": None, "say": "My vision model gave me an empty answer. Try again."}
+        return None if text is None else check(text, ids)

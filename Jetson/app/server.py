@@ -25,6 +25,7 @@ class Robot:
         self.mem, self.vlm = Memory(config.DATA / "memory.db"), VLM(cfg)
         self.brain = Brain(cfg, self.mem, Faces(), self.vlm, self.motion, self.get_frame, self.say, self.drive.distance)
         self.body, self.tasks, self.fov = None, set(), 40.0
+        self.warming = None
         self.busy, self.latest, self.describing, self.scene = set(), None, False, ""
 
     def spawn(self, coro):
@@ -206,8 +207,9 @@ class Robot:
                     for ws in list(self.uis):
                         await self.send(ws, s)
                 if self.vlm.status != "ready" and not self.brain.thinking and time.monotonic() > next_vlm:
+                    if not self.warming or self.warming.done():       # a download outlasts the 30 s retry
+                        self.warming = self.spawn(self.vlm.warm_up(self.brain.http))
                     next_vlm = time.monotonic() + 30
-                    self.spawn(self.vlm.warm_up(self.brain.http))
                 now = time.monotonic()
                 if self.describing and self.uis and self.latest and self.phone and now > next_scene \
                         and self.vlm.status == "ready" and not self.brain.thinking:

@@ -26,7 +26,7 @@ DEFAULTS = {
     "greet_again_hours": 4,
     "describe_every_s": 10,
     "vlm_url": "http://127.0.0.1:11434",
-    "vlm_model": "qwen3-vl:2b",
+    "vlm_model": "qwen3-vl:2b-instruct",   # plain "qwen3-vl:2b" thinks out loud and runs out of room to answer
     "vlm_timeout_s": 45,
 }
 
