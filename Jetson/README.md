@@ -51,3 +51,7 @@ The token and pictures travel unencrypted, so use this on a network you trust.
 
 Tests: `.venv/bin/pip install pytest scikit-image && .venv/bin/python -m pytest -q tests`
 Face models: YuNet and SFace from OpenCV Zoo.
+
+## Tank isn't found
+
+If `lsusb` shows `1a86:7523` but there is no `/dev/ttyUSB0`, the Jetson is missing the driver for the tank's USB chip. Run `robot tank-driver` once.

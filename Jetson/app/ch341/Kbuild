@@ -1,0 +1,6 @@
+# The Jetson's kernel comes without the CH340 driver. usbserial is only built when the kernel lacks that too.
+obj-m += ch341.o
+ifeq ($(CONFIG_USB_SERIAL),)
+obj-m += usbserial.o
+usbserial-y := usb-serial.o generic.o bus.o
+endif
