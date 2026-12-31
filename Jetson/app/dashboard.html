@@ -23,7 +23,7 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 <h2>Controls</h2><label><input type="checkbox" id="driving"> Allow driving</label>
 <div class="pads"><div class="pad"><h3>Drive</h3><button data-body="forward" aria-label="Drive forward" style="grid-column:2">↑<small>W</small></button>
 <button data-body="left" aria-label="Turn left" style="grid-column:1">↺<small>A</small></button><button data-body="back" aria-label="Drive back">↓<small>S</small></button><button data-body="right" aria-label="Turn right">↻<small>D</small></button></div>
-<div class="pad"><h3>Head</h3><button data-head="left" aria-label="Head left">←</button><button data-head="center" aria-label="Center the head">●<small>C</small></button><button data-head="right" aria-label="Head right">→</button></div></div>
+<div class="pad"><h3>Head</h3><button data-head="left" aria-label="Head left">←<small>Q</small></button><button data-head="center" aria-label="Center the head">●<small>C</small></button><button data-head="right" aria-label="Head right">→<small>E</small></button></div></div>
 <p class="hint">Hold to move, let go to stop. Space is STOP. Keys don't work while you're typing in the chat box.</p>
 <h2>In view</h2><ul id="view"></ul>
 <h2>Scene</h2><label><input type="checkbox" id="describe"> Describe what it sees every few seconds</label><p id="scene"></p></section>
@@ -53,7 +53,7 @@ function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-
  const kn=p=>p.name+' ('+p.samples+' face samples)',ft=f=>f.text;list('known',s.known,kn,[forget('forget_person',kn)],'Nobody yet');list('facts',s.facts,ft,[forget('forget_fact',ft)],'Nothing yet');
  $('flip').disabled=!s.phone;$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
  if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}boxes($('boxed'),s.people,s.target)}}
-const held=[],KEYS={KeyW:'forward',KeyS:'back',KeyA:'left',KeyD:'right'},HEAD={ArrowLeft:'left',ArrowRight:'right',KeyC:'center'};let press='',beat=0;
+const held=[],KEYS={KeyW:'forward',KeyS:'back',KeyA:'left',KeyD:'right'},HEAD={ArrowLeft:'left',ArrowRight:'right',KeyQ:'left',KeyE:'right',KeyC:'center'};let press='',beat=0;
 const top_=k=>{for(let i=held.length-1;i>=0;i--)if(held[i].b.dataset[k])return held[i].b.dataset[k];return null};
 function tell(){send({type:'hold',press,body:top_('body'),head:top_('head')})}
 function down(id,b){if(!b||b.disabled||held.some(h=>h.id===id))return;if(!held.length){press=Math.random().toString(36).slice(2);beat=setInterval(()=>{held.filter(h=>h.b.disabled).forEach(h=>up(h.id));if(held.length)tell()},100)}held.push({id,b});b.classList.add('on');tell()}
