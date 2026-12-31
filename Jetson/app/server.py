@@ -134,7 +134,7 @@ class Robot:
         elif kind == "hold":
             body, head = m.get("body"), m.get("head")
             if body in (None, "forward", "back", "left", "right") and head in (None, "left", "right", "center"):
-                if self.motion.hold(str(m["press"]), body, head, time.monotonic()):
+                if self.motion.hold(str(m["press"]), body, head, time.monotonic(), float(m.get("speed", 1))):
                     self.brain.epoch += 1             # an answer still being worked out can't take over
         elif kind == "driving":                       # until the robot restarts; config.json decides after that
             self.cfg["allow_driving"] = m.get("on") is True
@@ -227,7 +227,7 @@ class Robot:
         b = self.brain
         return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "front": self.motion.front_camera, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
-                "reason": self.motion.reason, "pan": round(self.motion.pan), "body": self.body[0] if self.body else None,
+                "reason": self.motion.reason, "pan": round(-self.motion.pan if self.cfg["invert_pan"] else self.motion.pan), "body": self.body[0] if self.body else None,
                 "distance": self.drive.distance(), "driving_on": self.cfg["allow_driving"],
                 "describing": self.describing, "scene": self.scene,
                 "thinking": b.thinking, "people": [{**p, "name": b.name_of(p["id"])} for p in b.visible()],

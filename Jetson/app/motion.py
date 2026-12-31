@@ -15,7 +15,7 @@ class Motion:
         self.spin_until = self.spin_next = 0.0
         self.spin_dir = "left"
         self.press = self.dead = None                   # the button press being held, and the one STOP ended
-        self.held, self.held_until, self.step_at = (None, None), 0.0, 0.0
+        self.held, self.held_until, self.step_at, self.speed = (None, None), 0.0, 0.0, 1.0
         self.front_camera = False                       # which phone camera is in use
 
     def set(self, mode, target=None):
@@ -29,8 +29,8 @@ class Motion:
         self.set(self.DRIVE)
         self.manual = (direction, now + min(max(0.2, seconds), self.cfg["max_drive_s"]))
 
-    def hold(self, press, body, head, now):
-        """A button or key is held in the hub. body: forward, back, left, right. head: left, right, center.
+    def hold(self, press, body, head, now, speed=1.0):
+        """A button or key is held in the hub. body: forward, back, left, right. head: left, right, center. speed: 0-1.
         After a stop, the same press can't move it again: the button has to be let go first."""
         if press == self.dead:
             return False
@@ -38,7 +38,7 @@ class Motion:
         if new:
             self.set(self.REMOTE)
             self.step_at = now
-        self.press, self.dead = press, None
+        self.press, self.dead, self.speed = press, None, max(0.0, min(1.0, speed))
         self.held, self.held_until = (body, head), now + (3 if head == "center" and not body else HOLD_S)
         return new
 
@@ -63,7 +63,8 @@ class Motion:
             self.reason = "something is in the way"      # with a person at the controls, no reading isn't a reason to refuse
         if not body or self.reason:
             return self.pan, None
-        return self.pan, (body, c["forward_power"] if body in ("forward", "back") else c["spin_power"])
+        low, top = (60, c["top_forward"]) if body in ("forward", "back") else (140, 255)     # below these the tracks stall
+        return self.pan, (body, round(low + (top - low) * self.speed))
 
     def blocked(self, distance_cm):
         """Why driving forward isn't allowed right now, or an empty string."""

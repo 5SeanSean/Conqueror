@@ -15,12 +15,13 @@ DEFAULTS = {
     # The tracks don't move at all until you turn this on. Panning the head always works.
     "allow_driving": False,
     "serial_port": "auto",            # or "/dev/ttyACM0"
-    "invert_pan": False,              # flip if the head turns away from people
+    "invert_pan": True,               # change if the head turns away from people
     "tilt_deg": 135,                  # sent with every pan command; 135 is where the firmware parks it
     "pan_gain": 0.5, "pan_speed_dps": 60,
     "forward_camera": "back",         # which phone camera faces the way the tank drives
     "spin_power": 150,                # 0-255; the firmware never spins below 140
-    "forward_power": 100,
+    "forward_power": 100,             # when it drives itself. The hub has its own speed slider.
+    "top_forward": 180,               # fastest from the hub; the firmware caps timed forward and back at 180
     "max_drive_s": 2.0,               # longest single "go forward"
     "follow_height": 0.60,            # stop when the person fills this much of the frame
     "min_clearance_cm": 40,           # never drive forward closer than this

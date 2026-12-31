@@ -13,7 +13,7 @@ from app.vlm import check
 
 
 def cfg(**k):
-    return {**config.DEFAULTS, "token": "t", **k}
+    return {**config.DEFAULTS, "token": "t", "invert_pan": False, **k}
 
 
 def P(id, cx, h=0.5):
@@ -62,11 +62,12 @@ def test_manual_drive_is_capped():
 
 def test_hub_controls_stop_when_let_go():
     m = Motion(cfg(allow_driving=True)); m.hold("a", "forward", "right", 100.0)
-    out = run(m, [], 8, cm=None); assert out[1][1] == ("forward", 100) and out[1][0] > 0      # moves and pans together
+    out = run(m, [], 8, cm=None); assert out[1][1] == ("forward", 180) and out[1][0] > 0      # moves and pans together
     assert out[5][1] is None and m.mode == "idle"                                             # nothing heard for 0.4 s
-    m.hold("a", "left", None, 101.0); assert m.step(101.0, [], 0, 40, None)[1] == ("left", 150)
+    m.hold("a", "left", None, 101.0); assert m.step(101.0, [], 0, 40, None)[1] == ("left", 255)
     m.stop(); m.hold("a", "left", None, 101.1); assert m.step(101.1, [], 0, 40, None)[1] is None    # same press after STOP
-    m.hold("b", "left", None, 101.2); assert m.step(101.2, [], 0, 40, None)[1] == ("left", 150)
+    m.hold("b", "left", None, 101.2); assert m.step(101.2, [], 0, 40, None)[1] == ("left", 255)
+    m.hold("b", "back", None, 101.25, 0.5); assert m.step(101.25, [], 0, 40, None)[1] == ("back", 120)
     m.hold("b", None, None, 101.3); assert m.step(101.3, [], 0, 40, None)[1] is None and m.mode == "idle"
     m.pan = 0; m.hold("c", "forward", None, 102.0); assert m.step(102.0, [], 0, 40, 10)[1] is None and "in the way" in m.reason
     m.pan = 30; m.hold("d", None, "center", 103.0); run(m, [], 20, t0=103.0); assert m.pan == 0
