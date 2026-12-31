@@ -3,7 +3,7 @@
 Only commands that are safe to mix are used here:
   N:2   timed drive. The firmware stops by itself after T ms, so a crash here can't leave it driving.
   N:108 head pan and tilt. (N:5 is avoided: it cancels N:2's timer while the motors keep running.)
-  N:21  distance.   N:100 stop."""
+  N:21  distance.   N:26 battery volts (only our newer firmware answers).   N:100 stop."""
 import contextlib, json, logging, re, threading, time
 import serial
 from serial.tools import list_ports
@@ -19,6 +19,7 @@ class Drive:
         self.want, self.tilt, self.ser, self.status = port, tilt, None, "not connected"
         self.pan, self.body, self.set_at, self.alive = None, None, 0.0, True
         self.cm, self.cm_at, self.real_at = None, 0.0, -1e9
+        self.volts = None
         self.kick = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -55,6 +56,8 @@ class Drive:
             self.cm, self.cm_at = int(m[1]), time.monotonic()
             if self.cm:
                 self.real_at = self.cm_at
+        for m in re.finditer(rb"\{v_(\d+\.\d+)\}", buf):
+            self.volts = float(m[1])
         return buf[buf.rfind(b"}") + 1:]
 
     def _connect(self):
@@ -85,7 +88,7 @@ class Drive:
             if not self._connect():
                 time.sleep(2)
                 continue
-            sent_pan, moving, stops, drive_at, ask_at, buf = None, None, 1, 0.0, 0.0, b""
+            sent_pan, moving, stops, drive_at, ask_at, volts_at, buf = None, None, 1, 0.0, 0.0, 0.0, b""
             try:
                 while self.alive or moving:
                     now = time.monotonic()
@@ -101,6 +104,9 @@ class Drive:
                     elif self.pan is not None and (sent_pan is None or abs(self.pan - sent_pan) >= 0.5):
                         self._send(N=108, D1=round((90 + self.pan) * 10), D2=round(self.tilt * 10))
                         sent_pan = self.pan
+                    elif now - volts_at > 5:
+                        self._send(H="v", N=26)
+                        volts_at = now
                     elif now - ask_at > 0.12:
                         self._send(H="j", N=21, D1=2)
                         ask_at = now
@@ -112,4 +118,4 @@ class Drive:
                 log.warning("tank link lost: %r", e)
                 with contextlib.suppress(Exception):
                     self.ser.close()
-            self.ser, self.cm, self.status = None, None, "not connected"
+            self.ser, self.cm, self.volts, self.status = None, None, None, "not connected"

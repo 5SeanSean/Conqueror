@@ -6,6 +6,7 @@ main() {
     update) ROBOT_ROOT="$PWD" exec bash ./update.sh "${2:-}" ;;
     test-ai) .venv/bin/python -m app.quiz ${2:+"$2"} ;;
     tank-driver) exec bash app/ch341/install.sh ;;
+    tank-firmware) exec bash app/tank/load.sh "${@:2}" ;;
     logs) journalctl -u robot -f -n 50 ;;
     token)
       if [ -n "${2:-}" ]; then
@@ -25,7 +26,7 @@ p.write_text(json.dumps(c, indent=2) + "\n")' "$2" && sudo systemctl restart rob
       echo "Version:   $(cat .update/version 2>/dev/null || echo 'installed by hand')"
       echo "Dashboard: http://$(hostname -I | awk '{print $1}'):$(.venv/bin/python -c 'from app.config import load; print(load()["port"])')"
       echo "Token:     $("$0" token)" ;;
-    *) echo "robot start | stop | restart | update | status | test-ai | tank-driver | logs | token [new one] | config | backup" ;;
+    *) echo "robot start | stop | restart | update | status | test-ai | tank-driver | tank-firmware [restore] | logs | token [new one] | config | backup" ;;
   esac
 }
 main "$@"; exit

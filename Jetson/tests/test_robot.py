@@ -74,12 +74,12 @@ def test_manual_drive_is_capped():
 
 def test_hub_controls_stop_when_let_go():
     m = Motion(cfg(allow_driving=True)); m.hold("a", "forward", "right", 100.0)
-    out = run(m, [], 8, cm=None); assert out[1][1] == ("forward", 180) and out[1][0] > 0      # moves and pans together
+    out = run(m, [], 8, cm=None); assert out[1][1] == ("forward", 255) and out[1][0] > 0      # moves and pans together
     assert out[5][1] is None and m.mode == "idle"                                             # nothing heard for 0.4 s
     m.hold("a", "left", None, 101.0); assert m.step(101.0, [], 0, 40, None)[1] == ("left", 255)
     m.stop(); m.hold("a", "left", None, 101.1); assert m.step(101.1, [], 0, 40, None)[1] is None    # same press after STOP
     m.hold("b", "left", None, 101.2); assert m.step(101.2, [], 0, 40, None)[1] == ("left", 255)
-    m.hold("b", "back", None, 101.25, 0.5); assert m.step(101.25, [], 0, 40, None)[1] == ("back", 120)
+    m.hold("b", "back", None, 101.25, 0.5); assert m.step(101.25, [], 0, 40, None)[1] == ("back", 158)
     m.hold("b", None, None, 101.3); assert m.step(101.3, [], 0, 40, None)[1] is None and m.mode == "idle"
     m.pan = 0; m.hold("c", "forward", None, 102.0); assert m.step(102.0, [], 0, 40, 10)[1] is None and "in the way" in m.reason
     m.pan = 30; m.hold("d", None, "center", 103.0); run(m, [], 20, t0=103.0); assert m.pan == 0
@@ -133,7 +133,8 @@ class Tank:
             buf += os.read(self.fd, 256); assert len(buf) <= 64, "would overflow the Uno's serial buffer"
             while b"}" in buf:
                 raw, buf = buf.split(b"}", 1); c = json.loads(raw + b"}"); self.cmds.append(c); n = c["N"]
-                assert n in (2, 21, 100, 108)
+                assert n in (2, 21, 26, 100, 108)
+                if n == 26: os.write(self.fd, b"{v_7.62}")
                 if n == 21: os.write(self.fd, b"{%s_%d}" % (c["H"].encode(), self.cm))
                 if n == 2: self.body, self.until = c["D1"], time.monotonic() + c["T"] / 1000
                 if n == 100: self.body = None
@@ -283,6 +284,7 @@ def test_end_to_end(tmp_path, monkeypatch):
             assert cv2.imdecode(np.frombuffer(m.data[4 + n:], np.uint8), 1).shape == face.shape
             await ui.send_json({"type": "follow", "id": vid["people"][0]["id"]})
             assert await until(lambda: ard.moving() == 3)
+            assert await until(lambda: bot.drive.volts == 7.62, 8)
             # held buttons: move while held, stop on release, and STOP wins over a button still held
             await ui.send_json({"type": "stop"}); assert await until(lambda: ard.moving() is None)
             async def hold(press, body, n=6):

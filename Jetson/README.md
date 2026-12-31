@@ -55,3 +55,7 @@ Face models: YuNet and SFace from OpenCV Zoo.
 ## Tank isn't found
 
 If `lsusb` shows `1a86:7523` but there is no `/dev/ttyUSB0`, the Jetson is missing the driver for the tank's USB chip. Run `robot tank-driver` once.
+
+## Full motor power
+
+The tank's original code stops at about 70% power going forward and back. `robot tank-firmware` loads the version in this repo, which allows 100% and reports the battery. It saves the old code first; `robot tank-firmware restore` puts it back. The source is in `ConquerorCar_Driver_20210104`, built with `build.sh`.

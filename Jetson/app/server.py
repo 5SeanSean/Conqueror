@@ -248,7 +248,7 @@ class Robot:
         return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "front": self.motion.front_camera, "zoom": self.zoom, "sound": self.sound, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
                 "reason": self.motion.reason, "pan": round(-self.motion.pan if self.cfg["invert_pan"] else self.motion.pan), "body": self.body[0] if self.body else None,
-                "distance": self.drive.distance(), "wall": self.wall(), "driving_on": self.cfg["allow_driving"],
+                "volts": self.drive.volts, "distance": self.drive.distance(), "wall": self.wall(), "driving_on": self.cfg["allow_driving"],
                 "describing": self.describing, "scene": self.scene,
                 "thinking": b.thinking, "people": [{**p, "name": b.name_of(p["id"])} for p in b.visible()],
                 "log": b.log, "known": [{"id": p["id"], "name": p["name"], "samples": p["samples"]} for p in self.mem.people()],

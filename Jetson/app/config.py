@@ -21,7 +21,7 @@ DEFAULTS = {
     "forward_camera": "back",         # which phone camera faces the way the tank drives
     "spin_power": 150,                # 0-255; the firmware never spins below 140
     "forward_power": 100,             # when it drives itself. The hub has its own speed slider.
-    "top_forward": 180,               # fastest from the hub; the firmware caps timed forward and back at 180
+    "top_forward": 255,               # fastest from the hub. The original firmware stops at 180: robot tank-firmware
     "max_drive_s": 2.0,               # longest single "go forward"
     "follow_height": 0.60,            # stop when the person fills this much of the frame at 1x zoom
     "sensor_on_head": False,          # true if the distance sensor turns with the head

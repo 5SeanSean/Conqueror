@@ -111,7 +111,7 @@ static void ApplicationFunctionSet_ConquerorCarLinearMotionControl(
   static unsigned long is_time;
   if (en != directionRecord || millis() - is_time > 10)
   {
-    AppMotor.DeviceDriverSet_Motor_control(direction_void,0,direction_void,0,control_enable);
+    // Only reads a number that MPU6050_update() keeps up to date, so the motors don't have to be cut for it.
     AppMPU6050getdata.MPU6050_dveGetEulerAngles(&Yaw);
     is_time = millis();
   }
@@ -142,7 +142,7 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
   uint8_t spin = (spd > 0 && spd < SPIN_MIN_PWM) ? SPIN_MIN_PWM : spd;
   switch (Application_ConquerorCarxxx0.Functional_Mode) {
     case CMD_CarControl_TimeLimit: case CMD_CarControl_NoTimeLimit:
-      Kp=2; UL=180; break;
+      Kp=2; break;          // full power allowed; was capped at 180 of 255
     default: break;
   }
   switch (dir) {
@@ -479,6 +479,11 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
     Serial.print(UltrasoundData_cm); Serial.print(':');
     Serial.print(yaw_now, 2); Serial.print('}');
   } break;
+
+  /* N=26: battery voltage, `{H_7.62}` */
+  case 26:
+    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
+    Serial.print(VoltageData_V, 2); Serial.print('}'); break;
 
   case 100:
     Application_ConquerorCarxxx0.Functional_Mode=CMD_ClearAllFunctions_Standby_mode;
