@@ -131,6 +131,15 @@ class Robot:
             self.stop()
         elif kind == "speech":
             self.hear(m.get("text", ""))
+        elif kind == "hold":
+            body, head = m.get("body"), m.get("head")
+            if body in (None, "forward", "back", "left", "right") and head in (None, "left", "right", "center"):
+                if self.motion.hold(str(m["press"]), body, head, time.monotonic()):
+                    self.brain.epoch += 1             # an answer still being worked out can't take over
+        elif kind == "driving":                       # until the robot restarts; config.json decides after that
+            self.cfg["allow_driving"] = m.get("on") is True
+            if not self.cfg["allow_driving"]:
+                self.stop()
         elif kind == "flip":
             self.spawn(self.flip())
         elif kind in ("track", "follow"):

@@ -60,6 +60,19 @@ def test_manual_drive_is_capped():
     assert out[0] == ("forward", 100) and out[21] is None and m.mode == "idle"
     m.drive("forward", 1, 200.0); assert run(m, [], 2, cm=10, t0=200)[0][1] is None and "in the way" in m.reason
 
+def test_hub_controls_stop_when_let_go():
+    m = Motion(cfg(allow_driving=True)); m.hold("a", "forward", "right", 100.0)
+    out = run(m, [], 8, cm=None); assert out[1][1] == ("forward", 100) and out[1][0] > 0      # moves and pans together
+    assert out[5][1] is None and m.mode == "idle"                                             # nothing heard for 0.4 s
+    m.hold("a", "left", None, 101.0); assert m.step(101.0, [], 0, 40, None)[1] == ("left", 150)
+    m.stop(); m.hold("a", "left", None, 101.1); assert m.step(101.1, [], 0, 40, None)[1] is None    # same press after STOP
+    m.hold("b", "left", None, 101.2); assert m.step(101.2, [], 0, 40, None)[1] == ("left", 150)
+    m.hold("b", None, None, 101.3); assert m.step(101.3, [], 0, 40, None)[1] is None and m.mode == "idle"
+    m.pan = 0; m.hold("c", "forward", None, 102.0); assert m.step(102.0, [], 0, 40, 10)[1] is None and "in the way" in m.reason
+    m.pan = 30; m.hold("d", None, "center", 103.0); run(m, [], 20, t0=103.0); assert m.pan == 0
+    m = Motion(cfg(invert_pan=True)); m.hold("e", "forward", "right", 100.0); out = run(m, [], 3)
+    assert out[2][0] < 0 and out[2][1] is None                                                # driving off: head only
+
 # ---- tracking, names, model output
 def test_ids_survive_movement():
     t = Tracker(); mk = lambda *x: [{k: v for k, v in P(0, c).items() if k != "id"} for c in x]
@@ -253,6 +266,18 @@ def test_end_to_end(tmp_path, monkeypatch):
                     if vid["people"]: break
             assert cv2.imdecode(np.frombuffer(m.data[4 + n:], np.uint8), 1).shape == face.shape
             await ui.send_json({"type": "follow", "id": vid["people"][0]["id"]})
+            assert await until(lambda: ard.moving() == 3)
+            # held buttons: move while held, stop on release, and STOP wins over a button still held
+            await ui.send_json({"type": "stop"}); assert await until(lambda: ard.moving() is None)
+            async def hold(press, body, n=6):
+                for _ in range(n): await ui.send_json({"type": "hold", "press": press, "body": body, "head": None}); await asyncio.sleep(0.1)
+            await hold("x", "back"); assert ard.moving() == 4
+            await hold("x", None, 1); assert await until(lambda: ard.moving() is None, 0.3)
+            await hold("y", "left"); assert ard.moving() == 1
+            await ph.ws.send_json({"type": "stop"}); await asyncio.sleep(0.15); await hold("y", "left"); assert ard.moving() is None
+            await hold("z", "left"); assert ard.moving() == 1; assert await until(lambda: ard.moving() is None, 0.9)
+            await ui.send_json({"type": "driving", "on": False}); await hold("w", "left"); assert ard.moving() is None
+            await ui.send_json({"type": "driving", "on": True}); await ui.send_json({"type": "follow", "id": bot.brain.visible()[0]["id"]})
             assert await until(lambda: ard.moving() == 3)
             # flip from the hub: stops, switches, and won't drive "towards" someone behind it
             await ui.send_json({"type": "flip"})

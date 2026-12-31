@@ -3,21 +3,24 @@
 Head: pan in degrees, -90 (left) to 90 (right). Body: None or (direction, power)."""
 
 PAN_LIMIT = 85
+HOLD_S = 0.4            # the hub repeats a held button every 0.1 s. This long without one, and it stops.
 
 
 class Motion:
-    IDLE, LOOK, FOLLOW, DRIVE = "idle", "track", "follow", "drive"
+    IDLE, LOOK, FOLLOW, DRIVE, REMOTE = "idle", "track", "follow", "drive", "remote"
 
     def __init__(self, cfg):
         self.cfg, self.pan, self.mode, self.target, self.reason = cfg, 0.0, self.IDLE, None, ""
         self.centering, self.last_at, self.manual = False, 0.0, None
         self.spin_until = self.spin_next = 0.0
         self.spin_dir = "left"
+        self.press = self.dead = None                   # the button press being held, and the one STOP ended
+        self.held, self.held_until, self.step_at = (None, None), 0.0, 0.0
         self.front_camera = False                       # which phone camera is in use
 
     def set(self, mode, target=None):
         self.mode, self.target, self.reason, self.manual, self.centering = mode, target, "", None, True
-        self.spin_until = 0.0
+        self.spin_until, self.dead = 0.0, self.press
 
     def stop(self):
         self.set(self.IDLE)
@@ -25,6 +28,42 @@ class Motion:
     def drive(self, direction, seconds, now):
         self.set(self.DRIVE)
         self.manual = (direction, now + min(max(0.2, seconds), self.cfg["max_drive_s"]))
+
+    def hold(self, press, body, head, now):
+        """A button or key is held in the hub. body: forward, back, left, right. head: left, right, center.
+        After a stop, the same press can't move it again: the button has to be let go first."""
+        if press == self.dead:
+            return False
+        new = self.mode != self.REMOTE or press != self.press
+        if new:
+            self.set(self.REMOTE)
+            self.step_at = now
+        self.press, self.dead = press, None
+        self.held, self.held_until = (body, head), now + (3 if head == "center" and not body else HOLD_S)
+        return new
+
+    def remote(self, now, distance_cm):
+        c, (body, head) = self.cfg, self.held
+        dt, self.step_at = min(0.1, max(0.0, now - self.step_at)), now
+        if now >= self.held_until or not (body or head):
+            self.mode, self.held, self.reason = self.IDLE, (None, None), ""
+            return self.pan, None
+        most = c["pan_speed_dps"] * dt
+        if head == "center":
+            self.pan -= max(-most, min(most, self.pan))
+            if not self.pan:
+                self.held = (body, None)
+        elif head:
+            self.pan += most * (1 if (head == "right") != c["invert_pan"] else -1)
+            self.pan = max(-PAN_LIMIT, min(PAN_LIMIT, self.pan))
+        self.reason = ""
+        if body and not c["allow_driving"]:
+            self.reason = "driving is switched off"
+        elif body == "forward" and abs(self.pan) <= 15 and distance_cm is not None and distance_cm < c["min_clearance_cm"]:
+            self.reason = "something is in the way"      # with a person at the controls, no reading isn't a reason to refuse
+        if not body or self.reason:
+            return self.pan, None
+        return self.pan, (body, c["forward_power"] if body in ("forward", "back") else c["spin_power"])
 
     def blocked(self, distance_cm):
         """Why driving forward isn't allowed right now, or an empty string."""
@@ -43,6 +82,8 @@ class Motion:
         c = self.cfg
         if self.mode == self.IDLE:
             return self.pan, None
+        if self.mode == self.REMOTE:
+            return self.remote(now, distance_cm)
         if self.mode == self.DRIVE:
             direction, until = self.manual
             why = self.blocked(distance_cm) if direction == "forward" else \
