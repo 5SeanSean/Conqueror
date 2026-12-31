@@ -151,7 +151,7 @@ class Phone:
         await asyncio.gather(self.push(), self.read())
     async def push(self):
         while not self.ws.closed:
-            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "front": self.front, "mic": self.mic, "muted": self.muted, "zoom": [self.zoom, 0.5, 4.0]})
+            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "down": [0, 0.98, -0.17], "front": self.front, "mic": self.mic, "muted": self.muted, "zoom": [self.zoom, 0.5, 4.0]})
             if self.video:
                 h = json.dumps({"people": self.people}).encode()
                 await self.ws.send_bytes(struct.pack(">I", len(h)) + h + cv2.imencode(".jpg", self.img)[1].tobytes())
@@ -299,6 +299,17 @@ def test_end_to_end(tmp_path, monkeypatch):
             assert await until(lambda: ard.moving() == 3)
             await ui.send_json({"type": "mic", "on": False}); await ui.send_json({"type": "mute", "on": True})
             assert await until(lambda: bot.sound == {"mic": False, "muted": True})
+            # outlines and tilt from the phone reach the hub; a wrong-sized outline doesn't
+            await ph.ws.send_json({"type": "shapes", "w": 9, "h": 16, "map": "AAAA"})
+            await ph.ws.send_json({"type": "shapes", "w": 9, "h": 16, "map": base64.b64encode(bytes(144)).decode()})
+            got = []
+            async def look():
+                async for msg in ui:
+                    if msg.type == aiohttp.WSMsgType.TEXT:
+                        d = json.loads(msg.data)
+                        if d["type"] == "shapes": got.append(len(d["map"]))
+                        if d["type"] == "state" and got: return d
+            st = await asyncio.wait_for(look(), 4); assert got == [192] and st["wall"]["down"] == [0, 0.98, -0.17]
             await ui.send_json({"type": "zoom", "x": 2}); assert await until(lambda: ph.zoom == 2 and bot.zoom == [2, 0.5, 4.0])
             await ui.send_json({"type": "zoom", "x": 50}); await asyncio.sleep(0.2); assert ph.zoom == 2
             # flip from the hub: stops, switches, and won't drive "towards" someone behind it

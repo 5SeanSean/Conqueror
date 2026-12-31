@@ -25,6 +25,7 @@ class Robot:
         self.mem, self.vlm = Memory(config.DATA / "memory.db"), VLM(cfg)
         self.brain = Brain(cfg, self.mem, Faces(), self.vlm, self.motion, self.get_frame, self.say, self.drive.distance, self.flip)
         self.body, self.tasks, self.fov, self.zoom = None, set(), 40.0, None
+        self.down = None                              # which way is down in the picture, from the phone's tilt sensor
         self.sound = None                             # the phone's mic and voice switches, once it has told us
         self.warming = None
         self.by_cable, self.cable_note = False, ""
@@ -74,6 +75,9 @@ class Robot:
             people = [p for p in map(clean, (m.get("people") or [])[:40]) if p]
             if isinstance(m.get("fov"), (int, float)) and 5 < m["fov"] < 130:
                 self.fov = float(m["fov"])
+            d = m.get("down")
+            d = [float(v) for v in d] if isinstance(d, list) and len(d) == 3 else None
+            self.down = [round(v, 3) for v in d] if d and 0.5 < sum(v * v for v in d) < 2 else None
             z = m.get("zoom")                         # [now, widest, closest]; older phone apps don't send it
             self.zoom = [round(float(v), 2) for v in z] if isinstance(z, list) and len(z) == 3 else None
             self.sound = {"mic": m["mic"] is True, "muted": m.get("muted") is True} if "mic" in m else None
@@ -83,6 +87,11 @@ class Robot:
             self.hear(m.get("text", ""))
         elif kind == "stop":
             self.stop()
+        elif kind == "shapes":                        # outlines for the hub to draw; nothing here depends on them
+            w, h, data = int(m["w"]), int(m["h"]), str(m["map"])
+            if 0 < w <= 200 and 0 < h <= 200 and len(data) == (w * h + 2) // 3 * 4:
+                for ws in list(self.uis):
+                    self.spawn(self.send(ws, {"type": "shapes", "w": w, "h": h, "map": data}))
         elif kind == "log":
             log.info("phone: %s", str(m.get("text", ""))[:200].replace("\n", " "))
         elif kind == "frame":
@@ -230,7 +239,7 @@ class Robot:
                 self.uis.discard(ws)
                 await self.video_wanted()
             if is_phone and self.phone is ws:
-                self.phone = self.latest = self.zoom = self.sound = None
+                self.phone = self.latest = self.zoom = self.sound = self.down = None
                 self.stop()
                 log.info("phone disconnected, stopped")
 
@@ -240,7 +249,7 @@ class Robot:
         pan = -self.motion.pan if self.cfg["invert_pan"] else self.motion.pan
         ahead = pan if self.motion.front_camera == (self.cfg["forward_camera"] == "front") else pan + 180
         return {"cm": 0 if self.drive.clear() else self.drive.distance(), "pan": round(ahead, 1), "fov": round(self.fov, 1),
-                "off": round(pan, 1) if self.cfg["sensor_on_head"] else 0,
+                "down": self.down, "off": round(pan, 1) if self.cfg["sensor_on_head"] else 0,
                 "height": self.cfg["camera_height_cm"], "near": self.cfg["min_clearance_cm"]}
 
     def state(self):

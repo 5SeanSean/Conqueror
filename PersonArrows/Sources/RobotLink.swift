@@ -70,6 +70,9 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     private var videoInFlight = false
     private var lastPeople = Date.distantPast
     private var lastVideo = Date.distantPast
+    private var lastShapes = Date.distantPast
+    private var shaping = false
+    private let shapeQueue = DispatchQueue(label: "link.shapes", qos: .utility)
     private let encodeQueue = DispatchQueue(label: "link.encode", qos: .userInitiated)
     private let ci = CIContext()
     private let voice = AVSpeechSynthesizer()
@@ -235,14 +238,15 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     }
 
     /// Called for every analyzed camera frame, with the boxes found in that frame.
-    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool, zoom: Zoom) {
+    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool, zoom: Zoom, down: [Double]) {
         guard isConnected else { return }
         let now = Date()
         if now.timeIntervalSince(lastPeople) >= 1 / RobotLink.PEOPLE_HZ - 0.01 {
             lastPeople = now
-            send(["type": "people", "fov": hfov, "front": front, "mic": micOn, "muted": muted, "zoom": [zoom.x, zoom.min, zoom.max],
+            send(["type": "people", "fov": hfov, "front": front, "mic": micOn, "muted": muted, "zoom": [zoom.x, zoom.min, zoom.max], "down": down,
                   "people": people.map { $0.json }])
         }
+        if videoOn, !shaping, now.timeIntervalSince(lastShapes) >= ShapeFinder.INTERVAL { findShapes(pixels) }
         let live = people.filter { !$0.held }.map { $0.json }
         guard !encoding else { return }
         if let id = frameRequests.first {
@@ -256,6 +260,23 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
             let shown = people.map { $0.json }
             encode(pixels, longSide: RobotLink.VIDEO_LONG_SIDE, quality: 0.5) { [weak self] jpeg in
                 self?.sendVideo(jpeg, shown)
+            }
+        }
+    }
+
+    /// Outlines of things in view, for the hub's distance drawing. Only while someone is watching.
+    private func findShapes(_ pixels: CVPixelBuffer) {
+        shaping = true
+        lastShapes = Date()
+        shapeQueue.async {
+            var img = CIImage(cvPixelBuffer: pixels).oriented(.right)
+            let scale = min(1, 640 / max(img.extent.width, img.extent.height))
+            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let map = self.ci.createCGImage(img, from: img.extent).flatMap { ShapeFinder.find($0) }
+            DispatchQueue.main.async {
+                self.shaping = false
+                guard self.isConnected, let m = map else { return }
+                self.send(["type": "shapes", "w": m.w, "h": m.h, "map": m.labels.base64EncodedString()])
             }
         }
     }

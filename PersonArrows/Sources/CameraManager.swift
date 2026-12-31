@@ -127,6 +127,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
 
     private let motion = CMMotionManager()
     private var transposeR: Bool? = nil
+    private var gravity = SIMD3<Double>(0, -1, 0)      // which way is down, in the phone's own axes
 
     private var smoothB: Double = 0
     private var haveB = false
@@ -235,6 +236,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] dm, _ in
             guard let self = self, let dm = dm else { return }
             let g = SIMD3(dm.gravity.x, dm.gravity.y, dm.gravity.z)
+            self.gravity = g
             self.attitude = self.referenceToDevice(dm.attitude.rotationMatrix, gravity: g)
             self.rollDeg = atan2(g.x, -g.y) * 180 / .pi
 
@@ -355,8 +357,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.imageAspect = aspect
             self.updateTracks(bodies: bodies, heads: heads, objects: objects)
-            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg, front: front, zoom: self.zoom)
+            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg, front: front, zoom: self.zoom,
+                             down: self.downInPicture(front: front))
         }
+    }
+
+    /// Which way is down, as seen in the unmirrored picture: right, down, and away from the camera.
+    private func downInPicture(front: Bool) -> [Double] {
+        front ? [-gravity.x, -gravity.y, gravity.z] : [gravity.x, -gravity.y, -gravity.z]
     }
 
     /// Horizontal field of view of the upright picture.

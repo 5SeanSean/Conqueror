@@ -15,6 +15,10 @@ jobs:
         run: |
           swiftc -O Sources/ObjectFinder.swift ModelCheck/main.swift -o "$RUNNER_TEMP/modelcheck"
           "$RUNNER_TEMP/modelcheck" .
+      - name: Check the object outlines
+        run: |
+          swiftc -O Sources/ShapeFinder.swift ModelCheck/shapes/main.swift -o "$RUNNER_TEMP/shapes"
+          "$RUNNER_TEMP/shapes" ModelCheck/cup.jpg
       - name: Check the wake word
         run: |
           swiftc Sources/Wake.swift ModelCheck/wake/main.swift -o "$RUNNER_TEMP/wake"
