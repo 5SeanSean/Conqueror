@@ -136,14 +136,14 @@ class Tank:
 
 
 class Phone:
-    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front, self.zoom = img, [], [], True, False, False, 0.5
+    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front, self.zoom = img, [], [], True, False, False, 0.5; self.mic, self.muted = True, False
     async def run(self, http, port):
         self.ws = await http.ws_connect(f"http://127.0.0.1:{port}/phone")
         await self.ws.send_json({"token": "t"})
         await asyncio.gather(self.push(), self.read())
     async def push(self):
         while not self.ws.closed:
-            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "front": self.front, "zoom": [self.zoom, 0.5, 4.0]})
+            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "front": self.front, "mic": self.mic, "muted": self.muted, "zoom": [self.zoom, 0.5, 4.0]})
             if self.video:
                 h = json.dumps({"people": self.people}).encode()
                 await self.ws.send_bytes(struct.pack(">I", len(h)) + h + cv2.imencode(".jpg", self.img)[1].tobytes())
@@ -153,6 +153,8 @@ class Phone:
             d = json.loads(m.data)
             if d["type"] == "say": self.said.append(d["text"])
             if d["type"] == "video": self.video = d["on"]
+            if d["type"] == "mic": self.mic = d["on"]
+            if d["type"] == "mute": self.muted = d["on"]
             if d["type"] == "zoom": self.zoom = d["x"]
             if d["type"] == "flip": self.front = not self.front
             if d["type"] == "request_frame":
@@ -286,6 +288,8 @@ def test_end_to_end(tmp_path, monkeypatch):
             await ui.send_json({"type": "driving", "on": False}); await hold("w", "left"); assert ard.moving() is None
             await ui.send_json({"type": "driving", "on": True}); await ui.send_json({"type": "follow", "id": bot.brain.visible()[0]["id"]})
             assert await until(lambda: ard.moving() == 3)
+            await ui.send_json({"type": "mic", "on": False}); await ui.send_json({"type": "mute", "on": True})
+            assert await until(lambda: bot.sound == {"mic": False, "muted": True})
             await ui.send_json({"type": "zoom", "x": 2}); assert await until(lambda: ph.zoom == 2 and bot.zoom == [2, 0.5, 4.0])
             await ui.send_json({"type": "zoom", "x": 50}); await asyncio.sleep(0.2); assert ph.zoom == 2
             # flip from the hub: stops, switches, and won't drive "towards" someone behind it

@@ -19,11 +19,18 @@ struct RobotBar: View {
                 }
                 Spacer()
                 if link.isConnected {
+                    Button { link.setMuted(!link.muted) } label: {
+                        Image(systemName: link.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .padding(12).background(link.muted ? Color.black.opacity(0.55) : Color.green)
+                            .foregroundColor(.white).clipShape(Circle())
+                    }
+                    .accessibilityLabel(link.muted ? "Unmute the robot" : "Mute the robot")
                     Button { voice.toggle() } label: {
                         Image(systemName: voice.on ? "mic.fill" : "mic.slash.fill")
                             .padding(12).background(voice.on ? Color.green : Color.black.opacity(0.55))
                             .foregroundColor(.white).clipShape(Circle())
                     }
+                    .accessibilityLabel(voice.on ? "Turn the mic off" : "Turn the mic on")
                     Button { link.sendStop() } label: {
                         Text("STOP").font(.headline).padding(.horizontal, 18).padding(.vertical, 12)
                             .background(Color.red).foregroundColor(.white).clipShape(Capsule())
@@ -62,7 +69,7 @@ struct RobotBar: View {
         switch link.status {
         case .off: return "Connect robot"
         case .connecting: return "Connecting"
-        case .connected: return link.byCable ? "Connected by cable" : "Connected by Wi-Fi"
+        case .connected: return link.byCable ? "Cable" : "Wi-Fi"        // short, so the buttons fit
         case .failed(let why): return why
         }
     }

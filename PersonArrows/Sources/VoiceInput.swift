@@ -35,6 +35,7 @@ final class VoiceInput: NSObject, ObservableObject {
 
     func attach(_ link: RobotLink) {
         self.link = link
+        link.onMic = { [weak self] in self?.set($0) }
         link.onSay = { [weak self] in
             guard let self = self, self.on else { return }
             self.answerUntil = Date().addingTimeInterval(VoiceInput.ANSWER_WINDOW)
@@ -42,10 +43,14 @@ final class VoiceInput: NSObject, ObservableObject {
         }
     }
 
-    func toggle() {
-        wanted = !on
-        UserDefaults.standard.set(wanted, forKey: "micWanted")
-        if on { stop() } else { start() }
+    func toggle() { set(!on) }
+
+    /// From the mic button here or in the hub.
+    func set(_ want: Bool) {
+        wanted = want
+        UserDefaults.standard.set(want, forKey: "micWanted")
+        if want && !on { start() }
+        if !want && on { stop() }
     }
 
     /// Follows the connection: listen while connected, if the mic button is on.
@@ -63,6 +68,7 @@ final class VoiceInput: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.starting = false
                     guard auth == .authorized, mic else { self.problem = "Allow mic and speech in Settings"; return }
+                    guard self.wanted else { return }         // turned off again while asking
                     self.begin()
                 }
             }

@@ -25,6 +25,7 @@ class Robot:
         self.mem, self.vlm = Memory(config.DATA / "memory.db"), VLM(cfg)
         self.brain = Brain(cfg, self.mem, Faces(), self.vlm, self.motion, self.get_frame, self.say, self.drive.distance, self.flip)
         self.body, self.tasks, self.fov, self.zoom = None, set(), 40.0, None
+        self.sound = None                             # the phone's mic and voice switches, once it has told us
         self.warming = None
         self.by_cable, self.cable_note = False, ""
         self.busy, self.latest, self.describing, self.scene = set(), None, False, ""
@@ -75,6 +76,7 @@ class Robot:
                 self.fov = float(m["fov"])
             z = m.get("zoom")                         # [now, widest, closest]; older phone apps don't send it
             self.zoom = [round(float(v), 2) for v in z] if isinstance(z, list) and len(z) == 3 else None
+            self.sound = {"mic": m["mic"] is True, "muted": m.get("muted") is True} if "mic" in m else None
             self.motion.front_camera = m.get("front") is True
             self.brain.on_people(self.tracker.update(people, time.monotonic()))
         elif kind == "speech":
@@ -142,6 +144,9 @@ class Robot:
             self.cfg["allow_driving"] = m.get("on") is True
             if not self.cfg["allow_driving"]:
                 self.stop()
+        elif kind in ("mic", "mute"):
+            if self.phone:
+                self.spawn(self.send(self.phone, {"type": kind, "on": m.get("on") is True}))
         elif kind == "zoom":
             x = float(m["x"])
             if self.phone and self.zoom and self.zoom[1] * 0.99 <= x <= self.zoom[2] * 1.01:
@@ -225,13 +230,13 @@ class Robot:
                 self.uis.discard(ws)
                 await self.video_wanted()
             if is_phone and self.phone is ws:
-                self.phone = self.latest = self.zoom = None
+                self.phone = self.latest = self.zoom = self.sound = None
                 self.stop()
                 log.info("phone disconnected, stopped")
 
     def state(self):
         b = self.brain
-        return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "front": self.motion.front_camera, "zoom": self.zoom, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
+        return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "front": self.motion.front_camera, "zoom": self.zoom, "sound": self.sound, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
                 "reason": self.motion.reason, "pan": round(-self.motion.pan if self.cfg["invert_pan"] else self.motion.pan), "body": self.body[0] if self.body else None,
                 "distance": self.drive.distance(), "driving_on": self.cfg["allow_driving"],

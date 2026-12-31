@@ -17,6 +17,7 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 .pad button{height:56px;padding:0;font-size:22px;line-height:1;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.pad button small{display:block;font-size:12px;opacity:.7;margin-top:4px}.pad button.on{background:#1565c0;color:#fff}.pad button:disabled{opacity:.4}
 .speed{display:inline-flex;align-items:center;gap:8px;margin-left:20px}.speed input{padding:0;width:150px}
 .row{margin:0 0 6px}
+.sound{display:flex;gap:8px;margin-top:8px}.sound button{flex:1}button:disabled{opacity:.45}.sound .off{background:#8a5a00;color:#fff}
 .hint{font-size:14px;opacity:.75;margin:10px 0 0}
 </style><header><div><h1 id="title">Robot</h1><span id="conn" role="status">Connecting…</span></div><button id="stop">STOP</button></header>
 <form id="login" hidden><input id="token" type="password" placeholder="Token (run: robot token)" autocomplete="off"><button>Connect</button></form>
@@ -30,9 +31,10 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 <h2>In view</h2><ul id="view"></ul>
 <h2>Scene</h2><label><input type="checkbox" id="describe"> Describe what it sees every few seconds</label><p id="scene"></p></section>
 <section><h2>Talk to it</h2><div id="log" aria-live="polite"></div><form id="talk"><input id="text" placeholder="follow me" autocomplete="off"><button>Send</button></form>
+<div class="sound"><button id="mic" disabled>Mic</button><button id="mute" disabled>Voice</button></div>
 <h2>Status</h2><dl id="status"></dl><h2>People it knows</h2><ul id="known"></ul><h2>Things it remembers</h2><ul id="facts"></ul></section></main>
 <script>
-const $=i=>document.getElementById(i),el=(t,x)=>Object.assign(document.createElement(t),{textContent:x});let ws,token='',last={},drawing=false,frameAt=0;
+const $=i=>document.getElementById(i),el=(t,x)=>Object.assign(document.createElement(t),{textContent:x});let sound=null,ws,token='',last={},drawing=false,frameAt=0;
 try{token=localStorage.robotToken||''}catch(e){}
 const send=m=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
 function connect(){if(!token){$('login').hidden=false;$('conn').textContent='Enter the token to connect.';return}
@@ -53,7 +55,9 @@ function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-
  if(changed('log',s.log)){$('log').replaceChildren(...s.log.map(([a,t])=>el('p',(a==='user'?'You: ':'Robot: ')+t)));$('log').scrollTop=1e6}
  list('view',s.people.map(p=>({id:p.id,n:p.name||p.label,on:p.id===s.target})),p=>p.n+' #'+p.id+(p.on?' ('+s.mode+')':''),[['Track',p=>send({type:'track',id:p.id})],['Follow',p=>send({type:'follow',id:p.id})]],s.phone?'Nothing in view':'Phone not connected');
  const kn=p=>p.name+' ('+p.samples+' face samples)',ft=f=>f.text;list('known',s.known,kn,[forget('forget_person',kn)],'Nobody yet');list('facts',s.facts,ft,[forget('forget_fact',ft)],'Nothing yet');
- $('flip').disabled=!s.phone;$('zoom').disabled=!s.zoom||s.zoom[2]<=s.zoom[1];if(!s.zoom)$('times').textContent=s.phone?'needs the new phone app':'';else if(Date.now()-zoomedAt>1000){const z=$('zoom');z.min=Math.log2(s.zoom[1]);z.max=Math.log2(s.zoom[2]);z.value=Math.log2(s.zoom[0]);times()}$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
+ $('flip').disabled=!s.phone;
+ const q=s.sound,old=s.phone&&!q?' (needs the new phone app)':'';$('mic').disabled=$('mute').disabled=!q;$('mic').textContent=q?(q.mic?'Mic is on':'Mic is off'):'Mic'+old;$('mute').textContent=q?(q.muted?'Voice is muted':'Voice is on'):'Voice'+old;
+ $('mic').classList.toggle('off',!!q&&!q.mic);$('mute').classList.toggle('off',!!q&&q.muted);sound=q;$('zoom').disabled=!s.zoom||s.zoom[2]<=s.zoom[1];if(!s.zoom)$('times').textContent=s.phone?'needs the new phone app':'';else if(Date.now()-zoomedAt>1000){const z=$('zoom');z.min=Math.log2(s.zoom[1]);z.max=Math.log2(s.zoom[2]);z.value=Math.log2(s.zoom[0]);times()}$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
  if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}boxes($('boxed'),s.people,s.target)}}
 const held=[],KEYS={KeyW:'forward',KeyS:'back',KeyA:'left',KeyD:'right'},HEAD={ArrowLeft:'left',ArrowRight:'right',KeyQ:'left',KeyE:'right',KeyC:'center'};let press='',beat=0;
 const top_=k=>{for(let i=held.length-1;i>=0;i--)if(held[i].b.dataset[k])return held[i].b.dataset[k];return null};
@@ -73,6 +77,7 @@ let zoomedAt=0,zoomTimer=0;const times=()=>{$('times').textContent=(2**$('zoom')
 $('zoom').oninput=()=>{zoomedAt=Date.now();times();if(!zoomTimer)zoomTimer=setTimeout(()=>{zoomTimer=0;send({type:'zoom',x:2**$('zoom').value})},80)};$('zoom').onchange=e=>e.target.blur();
 $('speed').oninput=()=>{$('pct').textContent=$('speed').value+'%'};$('speed').onchange=e=>e.target.blur();
 $('driving').onchange=e=>{send({type:'driving',on:e.target.checked});e.target.blur()};
+$('mic').onclick=e=>{if(sound)send({type:'mic',on:!sound.mic});e.target.blur()};$('mute').onclick=e=>{if(sound)send({type:'mute',on:!sound.muted});e.target.blur()};
 $('flip').onclick=e=>{send({type:'flip'});e.target.blur()};$('stop').onclick=e=>{halt();e.target.blur()};$('describe').onchange=e=>send({type:'describe',on:e.target.checked});
 $('login').onsubmit=e=>{e.preventDefault();token=$('token').value.trim();connect()};
 $('talk').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t)send({type:'speech',text:t});$('text').value=''};connect();

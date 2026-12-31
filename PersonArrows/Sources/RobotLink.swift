@@ -41,6 +41,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     @Published var token = UserDefaults.standard.string(forKey: "robotToken") ?? ""
     @Published private(set) var speaking = false
     @Published private(set) var byCable = false
+    /// Muted: replies are only shown, not spoken.
+    @Published private(set) var muted = UserDefaults.standard.bool(forKey: "robotMuted")
 
     /// Called when the robot says something, so the mic can listen for an answer.
     var onSay: (() -> Void)?
@@ -48,6 +50,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     var onFlip: (() -> Void)?
     /// Called when the hub asks for a zoom. 1 = the normal lens.
     var onZoom: ((Double) -> Void)?
+    /// Called when the hub turns the mic on or off.
+    var onMic: ((Bool) -> Void)?
 
     static let PEOPLE_HZ = 15.0
     static let VIDEO_HZ = 10.0
@@ -194,6 +198,10 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         case "flip": onFlip?()
         case "zoom":
             if let x = m["x"] as? Double, x > 0 { onZoom?(x) }
+        case "mic":
+            if let on = m["on"] as? Bool { onMic?(on) }
+        case "mute":
+            if let on = m["on"] as? Bool { setMuted(on) }
         case "say":
             if let t = m["text"] as? String { say(t) }
         default: break
@@ -232,7 +240,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         let now = Date()
         if now.timeIntervalSince(lastPeople) >= 1 / RobotLink.PEOPLE_HZ - 0.01 {
             lastPeople = now
-            send(["type": "people", "fov": hfov, "front": front, "zoom": [zoom.x, zoom.min, zoom.max],
+            send(["type": "people", "fov": hfov, "front": front, "mic": micOn, "muted": muted, "zoom": [zoom.x, zoom.min, zoom.max],
                   "people": people.map { $0.json }])
         }
         let live = people.filter { !$0.held }.map { $0.json }
@@ -290,9 +298,16 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
 
     // MARK: - Speaking
 
+    func setMuted(_ on: Bool) {
+        muted = on
+        UserDefaults.standard.set(on, forKey: "robotMuted")
+        if on { voice.stopSpeaking(at: .immediate) }
+    }
+
     private func say(_ text: String) {
         lastSaid = text
         waiting = false
+        if muted { onSay?(); return }
         speaking = true
         if !micOn { try? RobotAudio.configure(mic: false) }
         toSay += 1
