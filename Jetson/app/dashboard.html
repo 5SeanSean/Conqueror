@@ -22,7 +22,7 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 </style><header><div><h1 id="title">Robot</h1><span id="conn" role="status">Connecting…</span></div><button id="stop">STOP</button></header>
 <form id="login" hidden><input id="token" type="password" placeholder="Token (run: robot token)" autocomplete="off"><button>Connect</button></form>
 <main><section><div class="feeds"><figure><canvas id="raw" width="360" height="640"></canvas><figcaption>Live camera <button id="flip" disabled>Flip camera</button></figcaption></figure>
-<figure><canvas id="boxed" width="360" height="640"></canvas><figcaption>What it detects</figcaption></figure></div>
+<figure><canvas id="boxed" width="360" height="640"></canvas><figcaption>What it detects <label><input type="checkbox" id="walls" checked> Distance</label></figcaption></figure></div>
 <h2>Controls</h2><p class="row"><label class="speed" style="margin:0">Zoom <input type="range" id="zoom" min="-1" max="2" step="any" value="0" disabled> <output id="times"></output></label></p><label><input type="checkbox" id="driving"> Allow driving</label> <label class="speed">Speed <input type="range" id="speed" min="0" max="100" step="5" value="100"> <output id="pct">100%</output></label>
 <div class="pads"><div class="pad"><h3>Drive</h3><button data-body="forward" aria-label="Drive forward" style="grid-column:2">↑<small>W</small></button>
 <button data-body="left" aria-label="Turn left" style="grid-column:1">↺<small>A</small></button><button data-body="back" aria-label="Drive back">↓<small>S</small></button><button data-body="right" aria-label="Turn right">↻<small>D</small></button></div>
@@ -44,13 +44,28 @@ function connect(){if(!token){$('login').hidden=false;$('conn').textContent='Ent
 function boxes(c,people,target){const g=c.getContext('2d'),W=c.width,H=c.height;g.font='600 '+Math.round(W/20)+'px system-ui';
  for(const p of people){const x=(p.cx-p.w/2)*W,y=(p.cy-p.h/2)*H,on=p.id===target,t=(p.name||p.label)+' #'+p.id;g.lineWidth=on?6:3;g.strokeStyle=on?'#ff9800':p.label==='person'?'#00e5ff':'#76ff03';g.setLineDash(p.held?[8,6]:[]);g.strokeRect(x,y,p.w*W,p.h*H);
  const w=g.measureText(t).width+10,h=W/14,ty=Math.max(0,y);g.fillStyle='#000c';g.fillRect(x,ty,w,h);g.fillStyle='#fff';g.fillText(t,x+5,ty+h*.72)}g.setLineDash([])}
+// The distance reading drawn as a wall standing on the floor, straight ahead of the tank, seen from where the camera looks.
+let near=0;function wall(c,s){if(!s||s.cm==null||!$('walls').checked){near=0;return}
+ const g=c.getContext('2d'),W=c.width,H=c.height,r=Math.PI/180,f=W/2/Math.tan(s.fov*r/2),a=(s.pan-s.off)*r,sin=Math.sin(a),cos=Math.cos(a),floor=-s.height,clear=!s.cm;
+ near=clear?0:near&&Math.abs(near-s.cm)<30?near+(s.cm-near)*.4:s.cm;const d=clear?150:near,col=clear?'#69f0ae':d<s.near?'#ff5252':d<s.near*2?'#ffb300':'#b388ff';
+ const cam=([x,y,z])=>[x*cos-z*sin,y,x*sin+z*cos],at=([x,y,z])=>[W/2+x/z*f,H/2-y/z*f],Z=8;
+ const clip=ps=>{const o=[];ps.forEach((p,i)=>{const q=ps[(i+1)%ps.length],t=(Z-p[2])/(q[2]-p[2]);if(p[2]>=Z)o.push(p);if((p[2]>=Z)!==(q[2]>=Z))o.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,Z])});return o};
+ const path=ps=>{const o=clip(ps.map(cam));g.beginPath();o.forEach((p,i)=>{const[x,y]=at(p);i?g.lineTo(x,y):g.moveTo(x,y)});if(o.length>2)g.closePath();return o.length>1};
+ const line=(p,q)=>{if(path([p,q]))g.stroke()},w=60,top=60;
+ g.save();g.strokeStyle=col;g.lineWidth=Math.max(1,W/360);g.globalAlpha=.55;
+ for(let z=25;z<d;z+=25)line([-w,floor,z],[w,floor,z]);for(let x=-w;x<=w;x+=30)line([x,floor,Z],[x,floor,d]);
+ if(!clear){const box=[[-w,floor,d],[w,floor,d],[w,top,d],[-w,top,d]];g.globalAlpha=.22;g.fillStyle=col;if(path(box))g.fill();g.globalAlpha=.6;for(let x=-w+20;x<w;x+=20)line([x,floor,d],[x,top,d]);for(let y=floor+20;y<top;y+=20)line([-w,y,d],[w,y,d]);
+  g.globalAlpha=1;g.lineWidth=Math.max(2,W/120);if(path(box))g.stroke()}
+ const m=cam([0,0,d]),seen=m[2]>Z&&Math.abs(m[0]/m[2]*f)<W/2,side=((s.pan-s.off)%360+540)%360-180,back=Math.abs(side)>120,v=clear?'Clear':Math.round(s.cm)+' cm',t=seen?v+' ahead':back?v+' behind this view':side>0?'\u2190 '+v:v+' \u2192';
+ g.globalAlpha=1;g.font='700 '+Math.round(W/13)+'px system-ui';const tw=g.measureText(t).width+W/18,th=W/9,x=Math.max(4,Math.min(W-tw-4,(seen?at(m)[0]:back?W/2:side>0?0:W)-tw/2)),y=H-th-W/30;
+ g.fillStyle='#000c';g.fillRect(x,y,tw,th);g.fillStyle=col;g.fillText(t,x+W/36,y+th*.73);g.restore()}
 async function frame(buf){if(drawing)return;drawing=true;try{const n=new DataView(buf).getUint32(0),m=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n)));
  const b=await createImageBitmap(new Blob([new Uint8Array(buf,4+n)],{type:'image/jpeg'}));frameAt=Date.now();
- for(const i of['raw','boxed']){const c=$(i);if(c.width!==b.width||c.height!==b.height){c.width=b.width;c.height=b.height;c.style.aspectRatio=b.width+'/'+b.height}c.getContext('2d').drawImage(b,0,0)}boxes($('boxed'),m.people,m.target);b.close()}catch(e){console.error(e)}finally{drawing=false}}
+ for(const i of['raw','boxed']){const c=$(i);if(c.width!==b.width||c.height!==b.height){c.width=b.width;c.height=b.height;c.style.aspectRatio=b.width+'/'+b.height}c.getContext('2d').drawImage(b,0,0)}wall($('boxed'),m.wall);boxes($('boxed'),m.people,m.target);b.close()}catch(e){console.error(e)}finally{drawing=false}}
 function changed(k,v){const s=JSON.stringify(v);if(last[k]===s)return false;last[k]=s;return true}
 function list(id,items,label,btns,empty){if(!changed(id,items))return;$(id).replaceChildren(...(items.length?items.map(x=>{const li=document.createElement('li');li.append(el('span',label(x)),...btns.map(([t,f])=>{const b=el('button',t);b.onclick=()=>f(x);return b}));return li}):[el('li',empty)]))}
 const forget=(kind,label)=>['Forget',x=>confirm('Forget "'+label(x)+'"?')&&send({type:kind,id:x.id})];
-function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-Fi')+', '+(s.front?'front':'back')+' camera':'not connected'+(s.cable_note?': '+s.cable_note:''),Tank:s.arduino,Driving:s.driving_on?'on':'off (head only)','Vision model':s.vlm+(s.thinking?' (thinking)':''),'Face models':s.faces?'ready':'not installed',Doing:s.mode+(s.target!=null?' #'+s.target:'')+(s.body?', moving '+s.body:'')+(s.reason?': '+s.reason:''),Head:s.pan?Math.abs(s.pan)+'° '+(s.pan>0?'right':'left'):'forward',Distance:s.distance==null?'no reading':s.distance+' cm'};
+function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-Fi')+', '+(s.front?'front':'back')+' camera':'not connected'+(s.cable_note?': '+s.cable_note:''),Tank:s.arduino,Driving:s.driving_on?'on':'off (head only)','Vision model':s.vlm+(s.thinking?' (thinking)':''),'Face models':s.faces?'ready':'not installed',Doing:s.mode+(s.target!=null?' #'+s.target:'')+(s.body?', moving '+s.body:'')+(s.reason?': '+s.reason:''),Head:s.pan?Math.abs(s.pan)+'° '+(s.pan>0?'right':'left'):'forward',Distance:s.distance==null?'no reading':s.wall.cm?s.distance+' cm':'clear'};
  if(changed('st',rows))$('status').replaceChildren(...Object.entries(rows).flatMap(([k,v])=>[el('dt',k),el('dd',v)]));
  if(changed('log',s.log)){$('log').replaceChildren(...s.log.map(([a,t])=>el('p',(a==='user'?'You: ':'Robot: ')+t)));$('log').scrollTop=1e6}
  list('view',s.people.map(p=>({id:p.id,n:p.name||p.label,on:p.id===s.target})),p=>p.n+' #'+p.id+(p.on?' ('+s.mode+')':''),[['Track',p=>send({type:'track',id:p.id})],['Follow',p=>send({type:'follow',id:p.id})]],s.phone?'Nothing in view':'Phone not connected');
@@ -58,7 +73,7 @@ function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-
  $('flip').disabled=!s.phone;
  const q=s.sound,old=s.phone&&!q?' (needs the new phone app)':'';$('mic').disabled=$('mute').disabled=!q;$('mic').textContent=q?(q.mic?'Mic is on':'Mic is off'):'Mic'+old;$('mute').textContent=q?(q.muted?'Voice is muted':'Voice is on'):'Voice'+old;
  $('mic').classList.toggle('off',!!q&&!q.mic);$('mute').classList.toggle('off',!!q&&q.muted);sound=q;$('zoom').disabled=!s.zoom||s.zoom[2]<=s.zoom[1];if(!s.zoom)$('times').textContent=s.phone?'needs the new phone app':'';else if(Date.now()-zoomedAt>1000){const z=$('zoom');z.min=Math.log2(s.zoom[1]);z.max=Math.log2(s.zoom[2]);z.value=Math.log2(s.zoom[0]);times()}$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
- if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}boxes($('boxed'),s.people,s.target)}}
+ if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}if(s.phone)wall($('boxed'),s.wall);boxes($('boxed'),s.people,s.target)}}
 const held=[],KEYS={KeyW:'forward',KeyS:'back',KeyA:'left',KeyD:'right'},HEAD={ArrowLeft:'left',ArrowRight:'right',KeyQ:'left',KeyE:'right',KeyC:'center'};let press='',beat=0;
 const top_=k=>{for(let i=held.length-1;i>=0;i--)if(held[i].b.dataset[k])return held[i].b.dataset[k];return null};
 function tell(){send({type:'hold',press,body:top_('body'),head:top_('head'),speed:$('speed').value/100})}

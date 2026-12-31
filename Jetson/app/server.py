@@ -99,7 +99,7 @@ class Robot:
         people = self.tracker.label([p for p in map(clean, (meta.get("people") or [])[:40]) if p])
         self.latest = data[4 + n:]
         head = json.dumps({"people": [{**p, "name": self.brain.name_of(p["id"])} for p in people],
-                           "target": self.motion.target}).encode()
+                           "target": self.motion.target, "wall": self.wall()}).encode()
         out = struct.pack(">I", len(head)) + head + self.latest
         for ws in self.uis - self.busy:              # a slow viewer skips frames instead of falling behind
             self.busy.add(ws)
@@ -234,12 +234,21 @@ class Robot:
                 self.stop()
                 log.info("phone disconnected, stopped")
 
+    def wall(self):
+        """What the hub needs to draw the distance reading into the picture. pan: which way the camera looks from
+        straight ahead, right is positive. cm: 0 when nothing is in range, null when there's no reading."""
+        pan = -self.motion.pan if self.cfg["invert_pan"] else self.motion.pan
+        ahead = pan if self.motion.front_camera == (self.cfg["forward_camera"] == "front") else pan + 180
+        return {"cm": 0 if self.drive.clear() else self.drive.distance(), "pan": round(ahead, 1), "fov": round(self.fov, 1),
+                "off": round(pan, 1) if self.cfg["sensor_on_head"] else 0,
+                "height": self.cfg["camera_height_cm"], "near": self.cfg["min_clearance_cm"]}
+
     def state(self):
         b = self.brain
         return {"type": "state", "phone": bool(self.phone), "cable": self.by_cable, "front": self.motion.front_camera, "zoom": self.zoom, "sound": self.sound, "cable_note": self.cable_note, "arduino": self.drive.status, "vlm": self.vlm.status,
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
                 "reason": self.motion.reason, "pan": round(-self.motion.pan if self.cfg["invert_pan"] else self.motion.pan), "body": self.body[0] if self.body else None,
-                "distance": self.drive.distance(), "driving_on": self.cfg["allow_driving"],
+                "distance": self.drive.distance(), "wall": self.wall(), "driving_on": self.cfg["allow_driving"],
                 "describing": self.describing, "scene": self.scene,
                 "thinking": b.thinking, "people": [{**p, "name": b.name_of(p["id"])} for p in b.visible()],
                 "log": b.log, "known": [{"id": p["id"], "name": p["name"], "samples": p["samples"]} for p in self.mem.people()],

@@ -49,6 +49,13 @@ def test_driving_needs_permission_distance_and_a_live_target():
         assert run(m, [{**far[0], "held": held}], 3, cm=cm)[-1][1] == want
     m = Motion(cfg(allow_driving=True)); m.set("track", 1); assert run(m, far, 3)[-1][1] is None
 
+def test_forward_with_the_head_turned_depends_on_where_the_sensor_is():
+    m = Motion(cfg(allow_driving=True)); m.pan = 60; assert m.blocked(100) == "" and "in the way" in m.blocked(20)
+    m = Motion(cfg(allow_driving=True, sensor_on_head=True)); m.pan = 60; assert "head" in m.blocked(100)
+    m = Motion(cfg(allow_driving=True)); m.set("follow", 1); m.pan = 20                 # drives while looking a little aside
+    assert run(m, [P(1, 0.5, 0.3)], 3)[-1][1][0] == "forward"
+    m.pan = 30; assert run(m, [P(1, 0.5, 0.3)], 3, t0=200.0)[-1][1][0] == "right"                  # further round, turns first
+
 def test_follow_stops_at_the_same_distance_at_any_zoom():
     for fov, h, goes in ((40, 0.4, True), (40, 0.6, False), (72, 0.2, True), (72, 0.3, False)):      # 72 is about 0.5x
         m = Motion(cfg(allow_driving=True)); m.set("follow", 1)

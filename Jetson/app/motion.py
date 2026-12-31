@@ -61,7 +61,7 @@ class Motion:
         self.reason = ""
         if body and not c["allow_driving"]:
             self.reason = "driving is switched off"
-        elif body == "forward" and abs(self.pan) <= 15 and distance_cm is not None and distance_cm < c["min_clearance_cm"]:
+        elif body == "forward" and (abs(self.pan) <= 15 or not c["sensor_on_head"]) and distance_cm is not None and distance_cm < c["min_clearance_cm"]:
             self.reason = "something is in the way"      # with a person at the controls, no reading isn't a reason to refuse
         if not body or self.reason:
             return self.pan, None
@@ -72,8 +72,8 @@ class Motion:
         """Why driving forward isn't allowed right now, or an empty string."""
         if not self.cfg["allow_driving"]:
             return "driving is switched off in my settings"
-        if abs(self.pan) > 15:
-            return "my head isn't facing forward"       # the distance sensor turns with the head
+        if self.cfg["sensor_on_head"] and abs(self.pan) > 15:
+            return "my head isn't facing forward"
         if distance_cm is None:
             return "I have no distance reading"
         if distance_cm < self.cfg["min_clearance_cm"]:
@@ -124,12 +124,13 @@ class Motion:
         # Head is far round: turn the body in short pulses, and the head swings back as it re-centres.
         if now < self.spin_until:
             return self.pan, (self.spin_dir, c["spin_power"])
-        if abs(self.pan) > 35 and now >= self.spin_next and not p.get("held"):
+        # Following turns sooner, because it can drive straight ahead while the head looks to the side.
+        if abs(self.pan) > (25 if self.mode == self.FOLLOW else 35) and now >= self.spin_next and not p.get("held"):
             self.spin_dir = "right" if (self.pan > 0) != c["invert_pan"] else "left"
             self.spin_until, self.spin_next = now + 0.22, now + 1.2
             return self.pan, (self.spin_dir, c["spin_power"])
         if self.mode == self.FOLLOW and not p.get("held") and abs(off) < 10 and c["follow_height"] - tall > 0.05:
-            self.reason = self.blocked(distance_cm)
+            self.reason = self.blocked(distance_cm) or ("turning toward them first" if abs(self.pan) > 35 else "")
             if self.front_camera != (c["forward_camera"] == "front"):
                 self.reason = "I'm looking through the camera that faces backwards"      # forward would be away from them
             if not self.reason:

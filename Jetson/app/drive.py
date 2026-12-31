@@ -37,6 +37,10 @@ class Drive:
             return 150 if now - self.real_at < 60 else None
         return self.cm
 
+    def clear(self):
+        """Nothing within the sensor's range, so distance() is only a stand-in."""
+        return self.cm == 0 and self.distance() is not None
+
     def close(self):
         self.body, self.alive = None, False
         self.kick.set()

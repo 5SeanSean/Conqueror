@@ -24,6 +24,8 @@ DEFAULTS = {
     "top_forward": 180,               # fastest from the hub; the firmware caps timed forward and back at 180
     "max_drive_s": 2.0,               # longest single "go forward"
     "follow_height": 0.60,            # stop when the person fills this much of the frame at 1x zoom
+    "sensor_on_head": False,          # true if the distance sensor turns with the head
+    "camera_height_cm": 25,           # lens to floor, for drawing the wall in the hub
     "min_clearance_cm": 40,           # never drive forward closer than this
     "stale_s": 0.5,                   # stop if phone data is older than this
     "face_match": 0.45, "face_unsure": 0.33, "face_margin": 0.06,
