@@ -65,10 +65,13 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     /// Range the FOV slider can reach on the current camera (max = widest lens, min = max zoom).
     @Published var fovMinDeg: Double = 20
     @Published var fovMaxDeg: Double = 65
-    /// User-chosen FOV in degrees (sets the real camera zoom). 0 = default 1x lens.
-    @Published var fovUserDeg: Double = UserDefaults.standard.double(forKey: "fovZoomDeg") {
-        didSet { UserDefaults.standard.set(fovUserDeg, forKey: "fovZoomDeg") }
-    }
+    /// Chosen FOV in degrees for the active camera (sets the real zoom). 0 = default 1x lens.
+    /// The back camera starts at its widest every time the app opens; the front one starts at 1x.
+    @Published private(set) var fovUserDeg: Double = CameraManager.WIDEST
+    private var fovOther: Double = 0            // the same for the camera not in use
+    static let WIDEST: Double = 179             // wider than any lens, so it lands on the widest there is
+    /// Zoom as people say it: 1 = the normal lens, 0.5 = ultra-wide.
+    @Published private(set) var zoom = Zoom(x: 1, min: 1, max: 1)
     /// Front-camera "flash": 0 = off, else 0..1 strength of the white screen light.
     @Published var screenLight: Double = 0
     var fovDeg: Double { fovLongDeg }
@@ -77,6 +80,17 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     func setFov(_ deg: Double) {
         fovUserDeg = deg
         sessionQueue.async { self.applyZoom(deg) }
+    }
+
+    /// Zoom by factor, from the hub. 0.5 = ultra-wide.
+    func setZoom(_ x: Double) {
+        sessionQueue.async {
+            guard let l = self.lens() else { return }
+            let z = max(l.minZ, min(l.maxZ, x * l.oneX))
+            let deg = 2 * atan(l.tanB / z) * 180 / .pi
+            self.applyZoom(deg)
+            DispatchQueue.main.async { self.fovUserDeg = deg }
+        }
     }
 
     // Tracking
@@ -187,7 +201,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
 
     func switchCamera() {
-        let fov = fovUserDeg
+        let fov = fovOther                 // each camera keeps its own zoom
+        fovOther = fovUserDeg
+        fovUserDeg = fov
         sessionQueue.async {
             self.setTorch(on: false, level: 1)
             self.useFront.toggle()
@@ -264,7 +280,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         session.commitConfiguration()
         configured = true
-        applyZoom(UserDefaults.standard.double(forKey: "fovZoomDeg"))
+        applyZoom(CameraManager.WIDEST)
     }
 
     private func addInput(front: Bool) {
@@ -280,17 +296,23 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         currentInput = input
     }
 
-    /// Zoom the active camera so its long-side FOV is `deg` (0 = default 1x lens),
-    /// then publish the real FOV and the reachable range. Runs on sessionQueue.
-    private func applyZoom(_ deg: Double) {
-        guard let dev = currentInput?.device else { return }
+    /// The active camera's 1.0 zoom field of view (as a tangent), its zoom range, and which factor is "1x".
+    private func lens() -> (tanB: Double, minZ: Double, maxZ: Double, oneX: Double)? {
+        guard let dev = currentInput?.device else { return nil }
         let base = Double(dev.activeFormat.videoFieldOfView) * CameraManager.FOV_SCALE
-        guard base > 10 else { return }
-        let tanB = tan(base * .pi / 360)
+        guard base > 10 else { return nil }
         let minZ = Double(dev.minAvailableVideoZoomFactor)
         let maxZ = max(minZ, min(Double(dev.maxAvailableVideoZoomFactor), CameraManager.MAX_ZOOM))
         // Zoom factor where the virtual device switches to the regular wide lens = "1x".
         let oneX = dev.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 1.0
+        return (tan(base * .pi / 360), minZ, maxZ, oneX)
+    }
+
+    /// Zoom the active camera so its long-side FOV is `deg` (0 = default 1x lens),
+    /// then publish the real FOV and the reachable range. Runs on sessionQueue.
+    private func applyZoom(_ deg: Double) {
+        guard let dev = currentInput?.device, let l = lens() else { return }
+        let (tanB, minZ, maxZ, oneX) = l
         var z = deg > 0 ? tanB / tan(deg * .pi / 360) : oneX
         z = max(minZ, min(maxZ, z))
         do {
@@ -304,6 +326,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.fovLongDeg = now
             self.fovMaxDeg = wide
             self.fovMinDeg = narrow
+            self.zoom = Zoom(x: z / oneX, min: minZ / oneX, max: maxZ / oneX)
         }
     }
 
@@ -332,7 +355,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.imageAspect = aspect
             self.updateTracks(bodies: bodies, heads: heads, objects: objects)
-            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg, front: front)
+            self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg, front: front, zoom: self.zoom)
         }
     }
 

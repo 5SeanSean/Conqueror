@@ -2,6 +2,8 @@
 
 Head: pan in degrees, -90 (left) to 90 (right). Body: None or (direction, power)."""
 
+import math
+
 PAN_LIMIT = 85
 HOLD_S = 0.4            # the hub repeats a held button every 0.1 s. This long without one, and it stops.
 
@@ -103,7 +105,9 @@ class Motion:
             self.reason = "can't see the target"
             return self.pan, None
         self.reason = ""
-        off = (p["cx"] - 0.5) * fov                     # degrees off centre, right is positive
+        wide = math.tan(math.radians(fov / 2))
+        off = math.degrees(math.atan((p["cx"] - 0.5) * 2 * wide))        # degrees off centre, right is positive
+        tall = p["h"] * wide / math.tan(math.radians(20))                # how tall they'd look at 1x, whatever the zoom
         if people_at != self.last_at and now - self.last_at >= 0.08:
             dt = min(0.2, now - self.last_at)
             self.last_at = people_at
@@ -124,7 +128,7 @@ class Motion:
             self.spin_dir = "right" if (self.pan > 0) != c["invert_pan"] else "left"
             self.spin_until, self.spin_next = now + 0.22, now + 1.2
             return self.pan, (self.spin_dir, c["spin_power"])
-        if self.mode == self.FOLLOW and not p.get("held") and abs(off) < 10 and c["follow_height"] - p["h"] > 0.05:
+        if self.mode == self.FOLLOW and not p.get("held") and abs(off) < 10 and c["follow_height"] - tall > 0.05:
             self.reason = self.blocked(distance_cm)
             if self.front_camera != (c["forward_camera"] == "front"):
                 self.reason = "I'm looking through the camera that faces backwards"      # forward would be away from them

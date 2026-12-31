@@ -17,6 +17,13 @@ struct LinkPerson {
     var json: [String: Any] { ["id": id, "cx": cx, "cy": cy, "w": w, "h": h, "held": held, "label": label] }
 }
 
+/// 1 = the normal lens, 0.5 = ultra-wide.
+struct Zoom {
+    var x: Double
+    var min: Double
+    var max: Double
+}
+
 /// The connection to the robot app on the Jetson. Everything here runs on the main thread
 /// except JPEG encoding.
 final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, AVSpeechSynthesizerDelegate {
@@ -39,6 +46,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     var onSay: (() -> Void)?
     /// Called when the hub asks for the other camera.
     var onFlip: (() -> Void)?
+    /// Called when the hub asks for a zoom. 1 = the normal lens.
+    var onZoom: ((Double) -> Void)?
 
     static let PEOPLE_HZ = 15.0
     static let VIDEO_HZ = 10.0
@@ -183,6 +192,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         case "request_frame":
             if let id = m["id"] as? Int { frameRequests.append(id) }
         case "flip": onFlip?()
+        case "zoom":
+            if let x = m["x"] as? Double, x > 0 { onZoom?(x) }
         case "say":
             if let t = m["text"] as? String { say(t) }
         default: break
@@ -216,12 +227,13 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     }
 
     /// Called for every analyzed camera frame, with the boxes found in that frame.
-    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool) {
+    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool, zoom: Zoom) {
         guard isConnected else { return }
         let now = Date()
         if now.timeIntervalSince(lastPeople) >= 1 / RobotLink.PEOPLE_HZ - 0.01 {
             lastPeople = now
-            send(["type": "people", "fov": hfov, "front": front, "people": people.map { $0.json }])
+            send(["type": "people", "fov": hfov, "front": front, "zoom": [zoom.x, zoom.min, zoom.max],
+                  "people": people.map { $0.json }])
         }
         let live = people.filter { !$0.held }.map { $0.json }
         guard !encoding else { return }

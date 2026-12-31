@@ -23,7 +23,7 @@ DEFAULTS = {
     "forward_power": 100,             # when it drives itself. The hub has its own speed slider.
     "top_forward": 180,               # fastest from the hub; the firmware caps timed forward and back at 180
     "max_drive_s": 2.0,               # longest single "go forward"
-    "follow_height": 0.60,            # stop when the person fills this much of the frame
+    "follow_height": 0.60,            # stop when the person fills this much of the frame at 1x zoom
     "min_clearance_cm": 40,           # never drive forward closer than this
     "stale_s": 0.5,                   # stop if phone data is older than this
     "face_match": 0.45, "face_unsure": 0.33, "face_margin": 0.06,

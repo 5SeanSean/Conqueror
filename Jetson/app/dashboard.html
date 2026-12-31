@@ -16,12 +16,13 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 .pads{display:flex;flex-wrap:wrap;gap:12px 32px;margin-top:10px}.pad{display:grid;grid-template-columns:repeat(3,64px);gap:8px;align-content:start}.pad h3{grid-column:1/-1;font-size:14px;margin:0;font-weight:600}
 .pad button{height:56px;padding:0;font-size:22px;line-height:1;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.pad button small{display:block;font-size:12px;opacity:.7;margin-top:4px}.pad button.on{background:#1565c0;color:#fff}.pad button:disabled{opacity:.4}
 .speed{display:inline-flex;align-items:center;gap:8px;margin-left:20px}.speed input{padding:0;width:150px}
+.row{margin:0 0 6px}
 .hint{font-size:14px;opacity:.75;margin:10px 0 0}
 </style><header><div><h1 id="title">Robot</h1><span id="conn" role="status">Connecting…</span></div><button id="stop">STOP</button></header>
 <form id="login" hidden><input id="token" type="password" placeholder="Token (run: robot token)" autocomplete="off"><button>Connect</button></form>
 <main><section><div class="feeds"><figure><canvas id="raw" width="360" height="640"></canvas><figcaption>Live camera <button id="flip" disabled>Flip camera</button></figcaption></figure>
 <figure><canvas id="boxed" width="360" height="640"></canvas><figcaption>What it detects</figcaption></figure></div>
-<h2>Controls</h2><label><input type="checkbox" id="driving"> Allow driving</label> <label class="speed">Speed <input type="range" id="speed" min="0" max="100" step="5" value="100"> <output id="pct">100%</output></label>
+<h2>Controls</h2><p class="row"><label class="speed" style="margin:0">Zoom <input type="range" id="zoom" min="-1" max="2" step="any" value="0" disabled> <output id="times"></output></label></p><label><input type="checkbox" id="driving"> Allow driving</label> <label class="speed">Speed <input type="range" id="speed" min="0" max="100" step="5" value="100"> <output id="pct">100%</output></label>
 <div class="pads"><div class="pad"><h3>Drive</h3><button data-body="forward" aria-label="Drive forward" style="grid-column:2">↑<small>W</small></button>
 <button data-body="left" aria-label="Turn left" style="grid-column:1">↺<small>A</small></button><button data-body="back" aria-label="Drive back">↓<small>S</small></button><button data-body="right" aria-label="Turn right">↻<small>D</small></button></div>
 <div class="pad"><h3>Head</h3><button data-head="left" aria-label="Head left">←<small>Q</small></button><button data-head="center" aria-label="Center the head">●<small>C</small></button><button data-head="right" aria-label="Head right">→<small>E</small></button></div></div>
@@ -52,7 +53,7 @@ function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-
  if(changed('log',s.log)){$('log').replaceChildren(...s.log.map(([a,t])=>el('p',(a==='user'?'You: ':'Robot: ')+t)));$('log').scrollTop=1e6}
  list('view',s.people.map(p=>({id:p.id,n:p.name||p.label,on:p.id===s.target})),p=>p.n+' #'+p.id+(p.on?' ('+s.mode+')':''),[['Track',p=>send({type:'track',id:p.id})],['Follow',p=>send({type:'follow',id:p.id})]],s.phone?'Nothing in view':'Phone not connected');
  const kn=p=>p.name+' ('+p.samples+' face samples)',ft=f=>f.text;list('known',s.known,kn,[forget('forget_person',kn)],'Nobody yet');list('facts',s.facts,ft,[forget('forget_fact',ft)],'Nothing yet');
- $('flip').disabled=!s.phone;$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
+ $('flip').disabled=!s.phone;$('zoom').disabled=!s.zoom||s.zoom[2]<=s.zoom[1];if(!s.zoom)$('times').textContent=s.phone?'needs the new phone app':'';else if(Date.now()-zoomedAt>1000){const z=$('zoom');z.min=Math.log2(s.zoom[1]);z.max=Math.log2(s.zoom[2]);z.value=Math.log2(s.zoom[0]);times()}$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
  if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}boxes($('boxed'),s.people,s.target)}}
 const held=[],KEYS={KeyW:'forward',KeyS:'back',KeyA:'left',KeyD:'right'},HEAD={ArrowLeft:'left',ArrowRight:'right',KeyQ:'left',KeyE:'right',KeyC:'center'};let press='',beat=0;
 const top_=k=>{for(let i=held.length-1;i>=0;i--)if(held[i].b.dataset[k])return held[i].b.dataset[k];return null};
@@ -68,6 +69,8 @@ addEventListener('keydown',e=>{if(e.key==='Escape')e.target.blur&&e.target.blur(
  if(e.code==='Space'&&!(e.target.matches&&e.target.matches('button,input'))){e.preventDefault();if(!e.repeat)halt();return}
  const b=KEYS[e.code]?document.querySelector('[data-body='+KEYS[e.code]+']'):HEAD[e.code]?document.querySelector('[data-head='+HEAD[e.code]+']'):null;if(b){e.preventDefault();if(!e.repeat)down(e.code,b)}});
 addEventListener('keyup',e=>up(e.code));addEventListener('blur',letGo);document.addEventListener('visibilitychange',()=>document.hidden&&letGo());
+let zoomedAt=0,zoomTimer=0;const times=()=>{$('times').textContent=(2**$('zoom').value).toFixed(1)+'x'};
+$('zoom').oninput=()=>{zoomedAt=Date.now();times();if(!zoomTimer)zoomTimer=setTimeout(()=>{zoomTimer=0;send({type:'zoom',x:2**$('zoom').value})},80)};$('zoom').onchange=e=>e.target.blur();
 $('speed').oninput=()=>{$('pct').textContent=$('speed').value+'%'};$('speed').onchange=e=>e.target.blur();
 $('driving').onchange=e=>{send({type:'driving',on:e.target.checked});e.target.blur()};
 $('flip').onclick=e=>{send({type:'flip'});e.target.blur()};$('stop').onclick=e=>{halt();e.target.blur()};$('describe').onchange=e=>send({type:'describe',on:e.target.checked});

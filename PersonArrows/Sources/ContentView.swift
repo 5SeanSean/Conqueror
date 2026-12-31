@@ -55,6 +55,7 @@ struct ContentView: View {
         .onAppear {
             cam.link = link
             link.onFlip = { cam.switchCamera() }
+            link.onZoom = { cam.setZoom($0) }
             try? RobotAudio.configure(mic: false)
             voice.attach(link)
             cam.start()
@@ -80,7 +81,7 @@ struct ContentView: View {
             Text(label)
                 .font(.caption.monospaced()).foregroundColor(.white)
                 .frame(width: 68, alignment: .leading)
-            Slider(value: Binding(get: { cam.fovUserDeg > 0 ? cam.fovUserDeg : cam.fovDeg },
+            Slider(value: Binding(get: { min(hi, max(lo, cam.fovUserDeg > 0 ? cam.fovUserDeg : cam.fovDeg)) },
                                   set: { cam.setFov($0) }),
                    in: lo...hi, step: 1)
             Button("1x") { cam.setFov(0) }

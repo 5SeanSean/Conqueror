@@ -49,6 +49,11 @@ def test_driving_needs_permission_distance_and_a_live_target():
         assert run(m, [{**far[0], "held": held}], 3, cm=cm)[-1][1] == want
     m = Motion(cfg(allow_driving=True)); m.set("track", 1); assert run(m, far, 3)[-1][1] is None
 
+def test_follow_stops_at_the_same_distance_at_any_zoom():
+    for fov, h, goes in ((40, 0.4, True), (40, 0.6, False), (72, 0.2, True), (72, 0.3, False)):      # 72 is about 0.5x
+        m = Motion(cfg(allow_driving=True)); m.set("follow", 1)
+        assert (run(m, [P(1, 0.5, h)], 3, fov=fov)[-1][1] is not None) == goes
+
 def test_body_turns_in_pulses_when_head_is_far_round():
     m = Motion(cfg(allow_driving=True)); m.set("track", 1); m.pan = 60
     out = [b for _, b in run(m, [P(1, 0.5)], 24)]
@@ -131,14 +136,14 @@ class Tank:
 
 
 class Phone:
-    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front = img, [], [], True, False, False
+    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front, self.zoom = img, [], [], True, False, False, 0.5
     async def run(self, http, port):
         self.ws = await http.ws_connect(f"http://127.0.0.1:{port}/phone")
         await self.ws.send_json({"token": "t"})
         await asyncio.gather(self.push(), self.read())
     async def push(self):
         while not self.ws.closed:
-            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "front": self.front})
+            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "front": self.front, "zoom": [self.zoom, 0.5, 4.0]})
             if self.video:
                 h = json.dumps({"people": self.people}).encode()
                 await self.ws.send_bytes(struct.pack(">I", len(h)) + h + cv2.imencode(".jpg", self.img)[1].tobytes())
@@ -148,6 +153,7 @@ class Phone:
             d = json.loads(m.data)
             if d["type"] == "say": self.said.append(d["text"])
             if d["type"] == "video": self.video = d["on"]
+            if d["type"] == "zoom": self.zoom = d["x"]
             if d["type"] == "flip": self.front = not self.front
             if d["type"] == "request_frame":
                 j = cv2.imencode(".jpg", self.img)[1]
@@ -280,6 +286,8 @@ def test_end_to_end(tmp_path, monkeypatch):
             await ui.send_json({"type": "driving", "on": False}); await hold("w", "left"); assert ard.moving() is None
             await ui.send_json({"type": "driving", "on": True}); await ui.send_json({"type": "follow", "id": bot.brain.visible()[0]["id"]})
             assert await until(lambda: ard.moving() == 3)
+            await ui.send_json({"type": "zoom", "x": 2}); assert await until(lambda: ph.zoom == 2 and bot.zoom == [2, 0.5, 4.0])
+            await ui.send_json({"type": "zoom", "x": 50}); await asyncio.sleep(0.2); assert ph.zoom == 2
             # flip from the hub: stops, switches, and won't drive "towards" someone behind it
             await ui.send_json({"type": "flip"})
             assert await until(lambda: ph.front and bot.motion.front_camera and ard.moving() is None) and bot.motion.mode == "idle"
