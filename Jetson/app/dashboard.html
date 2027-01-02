@@ -18,6 +18,8 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 .speed{display:inline-flex;align-items:center;gap:8px;margin-left:20px}.speed input{padding:0;width:150px}
 .row{margin:0 0 6px}
 .sound{display:flex;gap:8px;margin-top:8px}.sound button{flex:1}button:disabled{opacity:.45}.sound .off{background:#8a5a00;color:#fff}
+.ask{margin:0 0 12px}.ask b{float:right;margin-left:8px}.bar{display:flex;height:12px;border-radius:4px;overflow:hidden;margin:4px 0;background:#8883}.bar i{display:block;min-width:1px}.ask small,.moves{font-size:13px;opacity:.8}
+#reportText{font-size:12px;max-height:320px;overflow:auto;background:#8882;padding:10px;border-radius:8px;white-space:pre}
 .hint{font-size:14px;opacity:.75;margin:10px 0 0}
 </style><header><div><h1 id="title">Robot</h1><span id="conn" role="status">Connecting…</span></div><button id="stop">STOP</button></header>
 <form id="login" hidden><input id="token" type="password" placeholder="Token (run: robot token)" autocomplete="off"><button>Connect</button></form>
@@ -32,14 +34,22 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;gap:8px;align-items:center
 <h2>Scene</h2><label><input type="checkbox" id="describe"> Describe what it sees every few seconds</label><p id="scene"></p></section>
 <section><h2>Talk to it</h2><div id="log" aria-live="polite"></div><form id="talk"><input id="text" placeholder="follow me" autocomplete="off"><button>Send</button></form>
 <div class="sound"><button id="mic" disabled>Mic</button><button id="mute" disabled>Voice</button></div>
-<h2>Status</h2><dl id="status"></dl><h2>People it knows</h2><ul id="known"></ul><h2>Things it remembers</h2><ul id="facts"></ul></section></main>
+<h2>Status</h2><dl id="status"></dl><h2>Response time</h2><div id="timing"></div><div class="sound"><button id="report">Full report</button><button id="copy" hidden>Copy report</button></div><pre id="reportText" hidden></pre>
+<h2>People it knows</h2><ul id="known"></ul><h2>Things it remembers</h2><ul id="facts"></ul></section></main>
 <script>
-const $=i=>document.getElementById(i),el=(t,x)=>Object.assign(document.createElement(t),{textContent:x});let sound=null,ws,token='',last={},drawing=false,frameAt=0;
+const $=i=>document.getElementById(i),el=(t,x)=>Object.assign(document.createElement(t),{textContent:x});const STEP={hear:['speech to text','#4fc3f7'],finish:['waiting for you to finish','#90a4ae'],pick:['choosing what to do','#ffb300'],photo:['getting a picture','#ba68c8'],prepare:['preparing it','#9575cd'],answer:['writing the answer','#ff7043'],send:['sending','#81c784'],voice:['starting the voice','#4db6ac'],other:['other','#bcaaa4']};
+let drawn='';function timing(s){const k=JSON.stringify([s.timing,s.moves]);if(k===drawn)return;drawn=k;const box=$('timing');box.replaceChildren();const add=(p,t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;p.append(e);return e};
+ if(!s.timing.length)add(box,'p','hint','Talk to the robot and each answer shows up here.');
+ for(const r of s.timing.slice(-5).reverse()){const d=add(box,'div','ask'),h=add(d,'div');add(h,'b','',r.total.toFixed(1)+' s');h.append(r.text);const bar=add(d,'div','bar'),sum={};for(const[n,v]of r.steps)sum[n]=(sum[n]||0)+v;
+  for(const[n,v]of Object.entries(sum)){const i=add(bar,'i');i.style.flex=v+' 0 0';i.style.background=(STEP[n]||STEP.other)[1];i.title=(STEP[n]||[n])[0]+' '+v.toFixed(2)+' s'}
+  const w=Object.entries(sum).sort((a,b)=>b[1]-a[1])[0];add(d,'small','','Slowest: '+(STEP[w[0]]||[w[0]])[0]+', '+w[1].toFixed(1)+' s')}
+ const m=s.moves,ms=(n,t)=>m[n]?t+' '+Math.round(m[n][0])+' ms':null,t=[ms('press','Button to wheels'),ms('head','Seeing to head'),ms('see','Camera'),ms('phone','Phone link'),ms('hub','Hub link')].filter(Boolean);if(t.length)add(box,'p','moves',t.join(' · '))}
+let sound=null,ws,token='',last={},drawing=false,frameAt=0;
 try{token=localStorage.robotToken||''}catch(e){}
 const send=m=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
 function connect(){if(!token){$('login').hidden=false;$('conn').textContent='Enter the token to connect.';return}
  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ui');ws.binaryType='arraybuffer';ws.onopen=()=>send({token});
- ws.onmessage=e=>{if(typeof e.data!=='string')return frame(e.data);const m=JSON.parse(e.data);if(m.type==='welcome'){$('login').hidden=true;$('conn').textContent='Connected';$('title').textContent=m.name;try{localStorage.robotToken=token}catch(e){}}if(m.type==='state')show(m);if(m.type==='shapes')gotShapes(m)};
+ ws.onmessage=e=>{if(typeof e.data!=='string')return frame(e.data);const m=JSON.parse(e.data);if(m.type==='welcome'){$('login').hidden=true;$('conn').textContent='Connected';$('title').textContent=m.name;try{localStorage.robotToken=token}catch(e){}}if(m.type==='state')show(m);if(m.type==='shapes')gotShapes(m);if(m.type==='pong'&&m.t===pinged)trip=performance.now()-pinged;if(m.type==='trace'&&wantReport){wantReport=false;$('reportText').textContent=m.text;$('reportText').hidden=$('copy').hidden=false}};
  ws.onclose=e=>{if(e.code===4001){token='';$('login').hidden=false;$('conn').textContent='Wrong token.'}else{$('conn').textContent='Disconnected. Retrying…';setTimeout(connect,1500)}}}
 function boxes(c,people,target){const g=c.getContext('2d'),W=c.width,H=c.height;g.font='600 '+Math.round(W/20)+'px system-ui';
  for(const p of people){const x=(p.cx-p.w/2)*W,y=(p.cy-p.h/2)*H,on=p.id===target,t=(p.name||p.label)+' #'+p.id;g.lineWidth=on?6:3;g.strokeStyle=on?'#ff9800':p.label==='person'?'#00e5ff':'#76ff03';g.setLineDash(p.held?[8,6]:[]);g.strokeRect(x,y,p.w*W,p.h*H);
@@ -86,7 +96,7 @@ function show(s){const rows={Phone:s.phone?'connected by '+(s.cable?'cable':'Wi-
  if(changed('log',s.log)){$('log').replaceChildren(...s.log.map(([a,t])=>el('p',(a==='user'?'You: ':'Robot: ')+t)));$('log').scrollTop=1e6}
  list('view',s.people.map(p=>({id:p.id,n:p.name||p.label,on:p.id===s.target})),p=>p.n+' #'+p.id+(p.on?' ('+s.mode+')':''),[['Track',p=>send({type:'track',id:p.id})],['Follow',p=>send({type:'follow',id:p.id})]],s.phone?'Nothing in view':'Phone not connected');
  const kn=p=>p.name+' ('+p.samples+' face samples)',ft=f=>f.text;list('known',s.known,kn,[forget('forget_person',kn)],'Nobody yet');list('facts',s.facts,ft,[forget('forget_fact',ft)],'Nothing yet');
- $('flip').disabled=!s.phone;
+ $('flip').disabled=!s.phone;timing(s);
  const q=s.sound,old=s.phone&&!q?' (needs the new phone app)':'';$('mic').disabled=$('mute').disabled=!q;$('mic').textContent=q?(q.mic?'Mic is on':'Mic is off'):'Mic'+old;$('mute').textContent=q?(q.muted?'Voice is muted':'Voice is on'):'Voice'+old;
  $('mic').classList.toggle('off',!!q&&!q.mic);$('mute').classList.toggle('off',!!q&&q.muted);sound=q;$('zoom').disabled=!s.zoom||s.zoom[2]<=s.zoom[1];if(!s.zoom)$('times').textContent=s.phone?'needs the new phone app':'';else if(Date.now()-zoomedAt>1000){const z=$('zoom');z.min=Math.log2(s.zoom[1]);z.max=Math.log2(s.zoom[2]);z.value=Math.log2(s.zoom[0]);times()}$('driving').checked=s.driving_on;document.querySelectorAll('[data-body]').forEach(b=>b.disabled=!s.driving_on);$('describe').checked=s.describing;$('scene').textContent=s.scene;
  if(Date.now()-frameAt>2000){for(const i of['raw','boxed']){const c=$(i);c.getContext('2d').clearRect(0,0,c.width,c.height)}if(s.phone)wall($('boxed'),s.wall);boxes($('boxed'),s.people,s.target)}}
@@ -108,6 +118,9 @@ let zoomedAt=0,zoomTimer=0;const times=()=>{$('times').textContent=(2**$('zoom')
 $('zoom').oninput=()=>{zoomedAt=Date.now();times();if(!zoomTimer)zoomTimer=setTimeout(()=>{zoomTimer=0;send({type:'zoom',x:2**$('zoom').value})},80)};$('zoom').onchange=e=>e.target.blur();
 $('speed').oninput=()=>{$('pct').textContent=$('speed').value+'%'};$('speed').onchange=e=>e.target.blur();
 $('driving').onchange=e=>{send({type:'driving',on:e.target.checked});e.target.blur()};
+let pinged=0,trip=null,wantReport=false;setInterval(()=>{if(ws&&ws.readyState===1&&!document.hidden){const was=trip;trip=null;pinged=performance.now();send({type:'ping',t:pinged,was})}},5000);
+$('report').onclick=()=>{wantReport=true;send({type:'trace'})};
+$('copy').onclick=()=>{const a=document.createElement('textarea');a.value=$('reportText').textContent;document.body.append(a);a.select();const ok=document.execCommand('copy');a.remove();$('copy').textContent=ok?'Copied':'Select the text and copy it';setTimeout(()=>$('copy').textContent='Copy report',2000)};
 $('mic').onclick=e=>{if(sound)send({type:'mic',on:!sound.mic});e.target.blur()};$('mute').onclick=e=>{if(sound)send({type:'mute',on:!sound.muted});e.target.blur()};
 $('flip').onclick=e=>{send({type:'flip'});e.target.blur()};$('stop').onclick=e=>{halt();e.target.blur()};$('describe').onchange=e=>send({type:'describe',on:e.target.checked});
 $('login').onsubmit=e=>{e.preventDefault();token=$('token').value.trim();connect()};

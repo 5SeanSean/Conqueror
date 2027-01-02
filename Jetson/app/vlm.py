@@ -1,7 +1,8 @@
 """The vision model, through Ollama. It picks an action from a fixed list; it never touches the motors."""
-import base64, json, logging, re
+import base64, json, logging, re, time
 import aiohttp
 import cv2
+from . import trace
 
 log = logging.getLogger("robot")
 ACTIONS = ["look_at", "follow", "answer", "ask", "refuse"]
@@ -59,7 +60,7 @@ def check(reply, ids):
 
 class VLM:
     def __init__(self, cfg):
-        self.cfg, self.status = cfg, "starting"
+        self.cfg, self.status, self.active = cfg, "starting", 0
 
     async def warm_up(self, http):
         """Load the model once and keep it loaded. Downloads it first if it's missing."""
@@ -87,8 +88,10 @@ class VLM:
             self.status = "not running"
         return False
 
-    async def answer(self, http, body):
+    async def answer(self, http, body, name="answer"):
         """The model's reply text, or None if it couldn't be reached. Empty replies are logged with the reason."""
+        t, others = time.monotonic(), self.active
+        self.active += 1
         try:
             async with http.post(self.cfg["vlm_url"] + "/api/chat", json=body,
                                  timeout=aiohttp.ClientTimeout(total=self.cfg["vlm_timeout_s"])) as r:
@@ -99,6 +102,9 @@ class VLM:
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError):
             self.status = "not running"
             return None
+        finally:
+            self.active -= 1
+        trace.ai(name, body["model"], time.monotonic() - t, d, others)
         self.status = "ready"
         text = ((d.get("message") or {}).get("content") or "").strip()
         if not text:
@@ -130,12 +136,13 @@ class VLM:
         if moving:
             msg["content"] = "Boxes: " + (", ".join(f"{p['id']} {p.get('label', 'person')}" for p in people) or "none") + "\n" + msg["content"]
         if img is not None:
-            scale = min(1.0, 768 / max(img.shape[:2]))
-            if scale < 1:
-                img = cv2.resize(img, None, fx=scale, fy=scale)
-            if moving or " is " in context.split("\n")[0]:          # numbers only help when they mean something
-                img = draw_boxes(img, people)
-            msg["images"] = [base64.b64encode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1]).decode()]
+            with trace.step("prepare"):
+                scale = min(1.0, 768 / max(img.shape[:2]))
+                if scale < 1:
+                    img = cv2.resize(img, None, fx=scale, fy=scale)
+                if moving or " is " in context.split("\n")[0]:          # numbers only help when they mean something
+                    img = draw_boxes(img, people)
+                msg["images"] = [base64.b64encode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1]).decode()]
         else:
             msg["content"] = "(You have no camera picture right now.)\n" + msg["content"]
         body = {"model": self.cfg["vlm_model"], "stream": False, "keep_alive": -1, "think": False,
@@ -143,7 +150,8 @@ class VLM:
                 "messages": [{"role": "system", "content": (SYSTEM if moving else CHAT).format(name=self.cfg["name"], about=self.cfg["about"])}, msg]}
         if moving:
             body["format"] = schema(ids)
-        reply = await self.answer(http, body)
+        with trace.step("answer"):
+            reply = await self.answer(http, body)
         if reply is None:
             return None
         if reply == "":

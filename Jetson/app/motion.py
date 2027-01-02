@@ -16,6 +16,7 @@ class Motion:
         self.centering, self.last_at, self.manual = False, 0.0, None
         self.spin_until = self.spin_next = 0.0
         self.spin_dir = "left"
+        self.off = None                                # how far off-centre the target last was, for timing
         self.press = self.dead = None                   # the button press being held, and the one STOP ended
         self.held, self.held_until, self.step_at, self.speed = (None, None), 0.0, 0.0, 1.0
         self.front_camera = False                       # which phone camera is in use
@@ -107,6 +108,7 @@ class Motion:
         self.reason = ""
         wide = math.tan(math.radians(fov / 2))
         off = math.degrees(math.atan((p["cx"] - 0.5) * 2 * wide))        # degrees off centre, right is positive
+        self.off = off if people_at != self.last_at else None
         tall = p["h"] * wide / math.tan(math.radians(20))                # how tall they'd look at 1x, whatever the zoom
         if people_at != self.last_at and now - self.last_at >= 0.08:
             dt = min(0.2, now - self.last_at)

@@ -1,6 +1,7 @@
 """Works out what a message wants done. The model picks one tool from this list by reading the words only.
 Then check() makes sure the choice fits what was actually said. brain.py carries it out; the model never does."""
 import json, logging, re
+from . import trace
 
 log = logging.getLogger("robot")
 TOOLS = {
@@ -79,7 +80,8 @@ async def pick(vlm, http, text):
     body = {"model": vlm.cfg["vlm_model"], "stream": False, "keep_alive": -1, "think": False, "format": SCHEMA,
             "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 80},
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}]}
-    reply = await vlm.answer(http, body)
+    with trace.step("pick"):
+        reply = await vlm.answer(http, body, "pick")
     if reply is None:
         return None
     tool, value = check(reply, text)

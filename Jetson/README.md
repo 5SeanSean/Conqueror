@@ -59,3 +59,7 @@ If `lsusb` shows `1a86:7523` but there is no `/dev/ttyUSB0`, the Jetson is missi
 ## Full motor power
 
 The tank's original code stops at about 70% power going forward and back. `robot tank-firmware` loads the version in this repo, which allows 100% and reports the battery. It saves the old code first; `robot tank-firmware restore` puts it back. The source is in `ConquerorCar_Driver_20210104`, built with `build.sh`.
+
+## Response time
+
+Every answer is timed, from your last word to the first sound of its voice. The hub shows the latest under **Response time**; `robot trace` prints everything, grouped by version and model, so you can see whether a change helped. `robot trace clear` starts over. The log includes what was said. It stays in `data/trace.jsonl` on the robot and is never uploaded.

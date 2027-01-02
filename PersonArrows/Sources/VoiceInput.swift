@@ -16,7 +16,6 @@ final class VoiceInput: NSObject, ObservableObject {
     private(set) var wanted = UserDefaults.standard.object(forKey: "micWanted") as? Bool ?? true
     private var needsName: Bool { UserDefaults.standard.bool(forKey: "needsName") }
 
-    static let PAUSE = 1.1          // seconds of silence that end a command
     static let ANSWER_WINDOW = 8.0  // seconds after the robot speaks when no wake word is needed
 
     private weak var link: RobotLink?
@@ -32,6 +31,10 @@ final class VoiceInput: NSObject, ObservableObject {
     private var watchdog: Timer?
     private var lastSound = Date()          // when the mic last delivered audio
     private var restarts = 0
+    // For the robot's timing log: when you last made a sound, and when the words last changed.
+    private var lastLoud = Date.distantPast
+    private var lastWords = Date.distantPast
+    private var floor: Float = 0.01        // how loud the room is
 
     func attach(_ link: RobotLink) {
         self.link = link
@@ -88,6 +91,7 @@ final class VoiceInput: NSObject, ObservableObject {
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 self?.request?.append(buffer)
                 self?.lastSound = Date()
+                self?.measure(buffer)
             }
             lastSound = Date()
             engine.prepare()
@@ -173,10 +177,30 @@ final class VoiceInput: NSObject, ObservableObject {
         }
         guard link?.speaking != true, text != hearing else { return }
         hearing = text
+        lastWords = Date()
         pause?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.finish(text) }
         pause = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + VoiceInput.PAUSE, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (link?.pause ?? 1.1), execute: work)
+    }
+
+    /// Notes when the mic hears something clearly louder than the room.
+    private func measure(_ buffer: AVAudioPCMBuffer) {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        var sum: Float = 0
+        for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+        let level = (sum / Float(buffer.frameLength)).squareRoot()
+        floor = level < floor ? level : min(floor * 1.005 + 0.000001, 0.05)
+        if level > max(0.004, floor * 3) { lastLoud = Date() }
+    }
+
+    /// hear: from your last sound to the last words appearing. finish: from then until now, being sure you're done.
+    private func ears() -> [String: Double] {
+        let now = Date()
+        var e = ["finish": now.timeIntervalSince(lastWords)]
+        let lag = lastWords.timeIntervalSince(lastLoud)
+        if lag > 0, lag < 5 { e["hear"] = lag }
+        return e
     }
 
     private func finish(_ text: String) {
@@ -184,9 +208,9 @@ final class VoiceInput: NSObject, ObservableObject {
         guard !stopSent else { return }
         let (named, command) = Wake.split(text)
         if named {
-            if command.isEmpty { answerUntil = Date().addingTimeInterval(VoiceInput.ANSWER_WINDOW) } else { link?.sendSpeech(command) }
+            if command.isEmpty { answerUntil = Date().addingTimeInterval(VoiceInput.ANSWER_WINDOW) } else { link?.sendSpeech(command, ears: ears()) }
         } else if link?.waiting != true, !needsName || Date() < answerUntil {    // noise mustn't cancel an answer
-            link?.sendSpeech(text)
+            link?.sendSpeech(text, ears: ears())
         }
     }
 }

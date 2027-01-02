@@ -53,6 +53,12 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     /// Called when the hub turns the mic on or off.
     var onMic: ((Bool) -> Void)?
 
+    /// Seconds of silence that end a sentence. The robot can change it when we connect.
+    private(set) var pause = 1.1
+    /// Replies waiting to be spoken: their number, and when they arrived. For the robot's timing log.
+    private var arrivals: [ObjectIdentifier: (id: Int, at: Date)] = [:]
+    private var moreComing = false      // the robot is still working on the rest of this reply
+
     static let PEOPLE_HZ = 15.0
     static let VIDEO_HZ = 10.0
     static let VIDEO_LONG_SIDE: CGFloat = 640
@@ -132,6 +138,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         videoOn = false
+        moreComing = false
         videoInFlight = false
         waiting = false
         frameRequests = []
@@ -194,6 +201,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         switch m["type"] as? String {
         case "welcome":
             status = .connected
+            if let p = m["pause"] as? Double, p >= 0.3, p <= 3 { pause = p }
             UIApplication.shared.isIdleTimerDisabled = true
         case "video": videoOn = m["on"] as? Bool ?? false
         case "request_frame":
@@ -206,7 +214,9 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         case "mute":
             if let on = m["on"] as? Bool { setMuted(on) }
         case "say":
-            if let t = m["text"] as? String { say(t) }
+            if let t = m["text"] as? String { say(t, id: m["id"] as? Int, more: m["more"] as? Bool ?? false) }
+        case "ping":
+            if let t = m["t"] as? Double { send(["type": "pong", "t": t]) }
         default: break
         }
     }
@@ -220,7 +230,8 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         s.send(.string(text)) { _ in }
     }
 
-    func sendSpeech(_ text: String) {
+    /// ears: how long hearing took, in seconds, for the robot's timing log.
+    func sendSpeech(_ text: String, ears: [String: Double] = [:]) {
         guard isConnected else { return }
         waiting = true
         lastAsked = text
@@ -229,21 +240,22 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             if self?.asked == mine { self?.waiting = false }
         }
-        send(["type": "speech", "text": text])
+        send(["type": "speech", "text": text, "ears": ears])
     }
 
     func sendStop() {
+        moreComing = false
         voice.stopSpeaking(at: .immediate)
         if isConnected { send(["type": "stop"]) }
     }
 
     /// Called for every analyzed camera frame, with the boxes found in that frame.
-    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool, zoom: Zoom, down: [Double]) {
+    func frame(_ pixels: CVPixelBuffer, people: [LinkPerson], hfov: Double, front: Bool, zoom: Zoom, down: [Double], age: Double) {
         guard isConnected else { return }
         let now = Date()
         if now.timeIntervalSince(lastPeople) >= 1 / RobotLink.PEOPLE_HZ - 0.01 {
             lastPeople = now
-            send(["type": "people", "fov": hfov, "front": front, "mic": micOn, "muted": muted, "zoom": [zoom.x, zoom.min, zoom.max], "down": down,
+            send(["type": "people", "fov": hfov, "front": front, "mic": micOn, "muted": muted, "zoom": [zoom.x, zoom.min, zoom.max], "down": down, "age": age,
                   "people": people.map { $0.json }])
         }
         if videoOn, !shaping, now.timeIntervalSince(lastShapes) >= ShapeFinder.INTERVAL { findShapes(pixels) }
@@ -325,23 +337,32 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
         if on { voice.stopSpeaking(at: .immediate) }
     }
 
-    private func say(_ text: String) {
-        lastSaid = text
+    private func say(_ text: String, id: Int?, more: Bool) {
+        moreComing = more
         waiting = false
+        if text.isEmpty {                       // only says that the reply is complete
+            if toSay == 0 { doneSpeaking() }
+            return
+        }
+        lastSaid = text
         if muted { onSay?(); return }
         speaking = true
         if !micOn { try? RobotAudio.configure(mic: false) }
         toSay += 1
-        voice.speak(AVSpeechUtterance(string: text))
+        let utterance = AVSpeechUtterance(string: text)
+        if let id = id { arrivals[ObjectIdentifier(utterance)] = (id, Date()) }
+        voice.speak(utterance)
         // Safety net: if iOS never reports the end, notice that it has gone quiet.
         var silent = 0
         quiet?.invalidate()
         quiet = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
             guard let self = self, self.speaking else { t.invalidate(); return }
             silent = self.voice.isSpeaking ? 0 : silent + 1
-            if silent >= 3 {
+            if silent >= (self.moreComing ? 20 : 3) {
                 self.note("speech ended without a report")
                 self.toSay = 0
+                self.moreComing = false
+                self.arrivals = [:]
                 self.doneSpeaking()
             }
         }
@@ -350,6 +371,13 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     /// A line for the Jetson's log, so problems on the phone can be seen there.
     func note(_ text: String) { if isConnected { send(["type": "log", "text": text]) } }
 
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        let started = Date(), key = ObjectIdentifier(utterance)
+        DispatchQueue.main.async {
+            guard let a = self.arrivals.removeValue(forKey: key), self.isConnected else { return }
+            self.send(["type": "spoke", "id": a.id, "after": started.timeIntervalSince(a.at)])
+        }
+    }
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished() }
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished() }
 
@@ -357,7 +385,7 @@ final class RobotLink: NSObject, ObservableObject, URLSessionWebSocketDelegate, 
     private func finished() {
         DispatchQueue.main.async {
             self.toSay = max(0, self.toSay - 1)
-            if self.toSay == 0 { self.doneSpeaking() }
+            if self.toSay == 0, !self.moreComing { self.doneSpeaking() }
         }
     }
 

@@ -5,7 +5,7 @@ import aiohttp
 from aiohttp import web, WSMsgType
 import cv2
 import numpy as np
-from . import cable, config
+from . import cable, config, trace
 from .brain import Brain
 from .drive import Drive
 from .faces import Faces
@@ -28,6 +28,10 @@ class Robot:
         self.down = None                              # which way is down in the picture, from the phone's tilt sensor
         self.sound = None                             # the phone's mic and voice switches, once it has told us
         self.warming = None
+        self.says, self.timing = 0, {}                # replies sent, and the traces waiting for the phone to speak them
+        self.moves, self.version, self.recent = trace.Moves(), trace.version(), [r for r in trace.load() if r["kind"] == "talk"][-8:]
+        self.people_gap = None
+        self.drive.timed = self.moves.add
         self.by_cable, self.cable_note = False, ""
         self.busy, self.latest, self.describing, self.scene = set(), None, False, ""
 
@@ -47,8 +51,13 @@ class Robot:
 
     async def say(self, text):
         log.info("robot: %s", text)
+        self.says += 1
+        t = trace.current.get()
+        if t and t.say_at is None:                    # the first words of this answer
+            t.said, t.say_at = text, time.monotonic()
+            self.timing[self.says] = t
         for ws in ([self.phone] if self.phone else []) + list(self.uis):
-            await self.send(ws, {"type": "say", "text": text})
+            await self.send(ws, {"type": "say", "text": text, "id": self.says})
 
     async def get_frame(self, timeout=3):
         """Ask the phone for one picture. Returns (image, people in that picture) or None."""
@@ -59,19 +68,45 @@ class Robot:
         self.waiting[rid] = fut
         try:
             await self.send(self.phone, {"type": "request_frame", "id": rid})
-            return await asyncio.wait_for(fut, timeout)
+            with trace.step("photo"):
+                return await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             return None
         finally:
             self.waiting.pop(rid, None)
 
-    def hear(self, text):
+    def hear(self, text, source="hub", ears=None):
         log.info("heard: %s", text)
-        self.spawn(self.brain.hear(text))
+        self.spawn(self.timed(trace.Trace(str(text), source, ears)))
+
+    async def timed(self, t):
+        trace.current.set(t)                          # only inside this task
+        try:
+            await self.brain.hear(t.text)
+        finally:
+            if t.say_at and self.phone and not t.done:
+                await asyncio.sleep(4)                # the phone normally reports within this
+            self.timing = {n: x for n, x in self.timing.items() if x is not t}
+            self.keep(t)
+
+    def keep(self, t, **k):
+        row = t.finish(version=self.version, model=self.cfg["vlm_model"], link=("cable" if self.by_cable else "Wi-Fi") if self.phone else "none",
+                       describing=self.describing, **k)
+        if row:
+            self.recent = (self.recent + [row])[-8:]
+            name, s = trace.slowest(row)
+            log.info("took %.1fs, mostly %s (%.1fs)", row["total"], trace.NAMES.get(name, name), s)
+            trace.save(row)
 
     def on_phone(self, m):
         kind = m.get("type")
         if kind == "people":
+            now = time.monotonic()
+            if isinstance(m.get("age"), (int, float)) and 0 <= m["age"] < 5:
+                self.moves.add("see", m["age"] * 1000)
+            if self.people_gap and now - self.people_gap < 5:
+                self.moves.add("gap", (now - self.people_gap) * 1000)
+            self.people_gap = now
             people = [p for p in map(clean, (m.get("people") or [])[:40]) if p]
             if isinstance(m.get("fov"), (int, float)) and 5 < m["fov"] < 130:
                 self.fov = float(m["fov"])
@@ -84,7 +119,13 @@ class Robot:
             self.motion.front_camera = m.get("front") is True
             self.brain.on_people(self.tracker.update(people, time.monotonic()))
         elif kind == "speech":
-            self.hear(m.get("text", ""))
+            self.hear(m.get("text", ""), "phone", m.get("ears") if isinstance(m.get("ears"), dict) else None)
+        elif kind == "spoke":                         # the voice has just started
+            t = self.timing.pop(m.get("id"), None)
+            if t:
+                self.keep(t, after=max(0.0, min(30.0, float(m["after"]))), arrived=time.monotonic())
+        elif kind == "pong":
+            self.moves.add("phone", (time.monotonic() - float(m["t"])) * 1000)
         elif kind == "stop":
             self.stop()
         elif kind == "shapes":                        # outlines for the hub to draw; nothing here depends on them
@@ -149,6 +190,17 @@ class Robot:
             if body in (None, "forward", "back", "left", "right") and head in (None, "left", "right", "center"):
                 if self.motion.hold(str(m["press"]), body, head, time.monotonic(), float(m.get("speed", 1))):
                     self.brain.epoch += 1             # an answer still being worked out can't take over
+                    if body:
+                        self.drive.pressed = time.monotonic()
+        elif kind == "ping":                          # the hub times its own connection
+            if isinstance(m.get("was"), (int, float)) and 0 <= m["was"] < 10000:
+                self.moves.add("hub", m["was"])
+            for ws in list(self.uis):
+                self.spawn(self.send(ws, {"type": "pong", "t": m.get("t")}))
+        elif kind == "trace":
+            text = trace.report(trace.load())
+            for ws in list(self.uis):
+                self.spawn(self.send(ws, {"type": "trace", "text": text}))
         elif kind == "driving":                       # until the robot restarts; config.json decides after that
             self.cfg["allow_driving"] = m.get("on") is True
             if not self.cfg["allow_driving"]:
@@ -212,7 +264,7 @@ class Robot:
 
     async def talk(self, ws, is_phone, by_cable=False):
         """Everything after connecting, the same for the dashboard, a phone on Wi-Fi and a phone on the cable."""
-        await self.send(ws, {"type": "welcome", "name": self.cfg["name"]})
+        await self.send(ws, {"type": "welcome", "name": self.cfg["name"], "pause": self.cfg["pause_s"]})
         if is_phone:
             self.by_cable = by_cable
             old, self.phone = self.phone, ws
@@ -258,7 +310,7 @@ class Robot:
                 "faces": b.faces.ok, "mode": self.motion.mode, "target": self.motion.target,
                 "reason": self.motion.reason, "pan": round(-self.motion.pan if self.cfg["invert_pan"] else self.motion.pan), "body": self.body[0] if self.body else None,
                 "volts": self.drive.volts, "distance": self.drive.distance(), "wall": self.wall(), "driving_on": self.cfg["allow_driving"],
-                "describing": self.describing, "scene": self.scene,
+                "timing": self.recent, "moves": self.moves.now(), "describing": self.describing, "scene": self.scene,
                 "thinking": b.thinking, "people": [{**p, "name": b.name_of(p["id"])} for p in b.visible()],
                 "log": b.log, "known": [{"id": p["id"], "name": p["name"], "samples": p["samples"]} for p in self.mem.people()],
                 "facts": [{"id": f["id"], "text": f["text"]} for f in self.mem.facts()[:50]]}
@@ -272,11 +324,16 @@ class Robot:
                 log.exception("motion error, stopping")
                 self.motion.stop()
                 pan, self.body = self.motion.pan, None
+            if self.motion.mode in (self.motion.LOOK, self.motion.FOLLOW):
+                self.drive.seen_at = b.people_at
+                if self.motion.off is not None:
+                    self.moves.add("off", abs(self.motion.off))
+                    self.motion.off = None
             self.drive.set(pan, self.body)
             await asyncio.sleep(0.05)
 
     async def slow_loop(self):
-        next_vlm = next_scene = 0
+        next_vlm = next_scene = next_ping = next_moves = 0
         while True:
             try:
                 await self.brain.auto_recognize()
@@ -289,6 +346,13 @@ class Robot:
                         self.warming = self.spawn(self.vlm.warm_up(self.brain.http))
                     next_vlm = time.monotonic() + 30
                 now = time.monotonic()
+                if self.phone and now > next_ping:
+                    next_ping = now + 5
+                    await self.send(self.phone, {"type": "ping", "t": now})
+                if now > next_moves:
+                    if next_moves and (ms := self.moves.take()):
+                        trace.save({"kind": "moves", "at": round(time.time()), "version": self.version, "ms": ms})
+                    next_moves = now + 60
                 if self.describing and self.uis and self.latest and self.phone and now > next_scene \
                         and self.vlm.status == "ready" and not self.brain.thinking:
                     next_scene = now + self.cfg["describe_every_s"]

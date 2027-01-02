@@ -144,14 +144,14 @@ class Tank:
 
 
 class Phone:
-    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front, self.zoom = img, [], [], True, False, False, 0.5; self.mic, self.muted = True, False
+    def __init__(self, img): self.img, self.people, self.said, self.live, self.video, self.front, self.zoom = img, [], [], True, False, False, 0.5; self.mic, self.muted, self.talks = True, False, False
     async def run(self, http, port):
         self.ws = await http.ws_connect(f"http://127.0.0.1:{port}/phone")
         await self.ws.send_json({"token": "t"})
         await asyncio.gather(self.push(), self.read())
     async def push(self):
         while not self.ws.closed:
-            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "down": [0, 0.98, -0.17], "front": self.front, "mic": self.mic, "muted": self.muted, "zoom": [self.zoom, 0.5, 4.0]})
+            if self.live: await self.ws.send_json({"type": "people", "people": self.people, "fov": 40, "age": 0.06, "down": [0, 0.98, -0.17], "front": self.front, "mic": self.mic, "muted": self.muted, "zoom": [self.zoom, 0.5, 4.0]})
             if self.video:
                 h = json.dumps({"people": self.people}).encode()
                 await self.ws.send_bytes(struct.pack(">I", len(h)) + h + cv2.imencode(".jpg", self.img)[1].tobytes())
@@ -159,7 +159,10 @@ class Phone:
     async def read(self):
         async for m in self.ws:
             d = json.loads(m.data)
-            if d["type"] == "say": self.said.append(d["text"])
+            if d["type"] == "say":
+                self.said.append(d["text"])
+                if self.talks: await asyncio.sleep(0.1); await self.ws.send_json({"type": "spoke", "id": d["id"], "after": 0.1})
+            if d["type"] == "ping": await self.ws.send_json({"type": "pong", "t": d["t"]})
             if d["type"] == "video": self.video = d["on"]
             if d["type"] == "mic": self.mic = d["on"]
             if d["type"] == "mute": self.muted = d["on"]
@@ -297,6 +300,19 @@ def test_end_to_end(tmp_path, monkeypatch):
             await ui.send_json({"type": "driving", "on": False}); await hold("w", "left"); assert ard.moving() is None
             await ui.send_json({"type": "driving", "on": True}); await ui.send_json({"type": "follow", "id": bot.brain.visible()[0]["id"]})
             assert await until(lambda: ard.moving() == 3)
+            # every answer is timed from the last word to the first sound of its voice
+            from app import trace
+            await ui.send_json({"type": "stop"}); ph.talks, slow[0] = True, 0.3; n = len(trace.load())
+            await ph.ws.send_json({"type": "speech", "text": "what is out there", "ears": {"hear": 0.2, "finish": 1.1}})
+            assert await until(lambda: any(r["kind"] == "talk" and "out there" in r["text"] for r in trace.load()[n:]), 6)
+            row = [r for r in trace.load() if r["kind"] == "talk"][-1]; took = dict(map(tuple, row["steps"]))
+            assert row["heard"] and row["said"] == "An astronaut." and took["hear"] == 0.2 and took["finish"] == 1.1 and took["voice"] == 0.1
+            assert 0.3 <= took["pick"] < 0.5 and 0.3 <= took["answer"] < 0.5 and {"photo", "prepare", "send"} <= set(took), took
+            assert abs(row["total"] - sum(s for _, s in row["steps"])) < 0.05 and [a["for"] for a in row["ai"]] == ["pick", "answer"]
+            text = trace.report(trace.load()); assert "out there" in text and "choosing what to do" in text
+            assert bot.moves.now()["see"][0] == 60 and bot.moves.now()["head"][0] < 250 and bot.moves.now()["press"][0] < 150, bot.moves.now()
+            assert oct((config.DATA / "trace.jsonl").stat().st_mode)[-3:] == "600"
+            ph.talks, slow[0] = False, 0
             await ui.send_json({"type": "mic", "on": False}); await ui.send_json({"type": "mute", "on": True})
             assert await until(lambda: bot.sound == {"mic": False, "muted": True})
             # outlines and tilt from the phone reach the hub; a wrong-sized outline doesn't

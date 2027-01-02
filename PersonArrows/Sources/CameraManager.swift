@@ -354,11 +354,13 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             heads = Self.assignHeads(bodies: bodies, faces: faceHeads, poses: poseHeads)
         } catch { }
         if let b = Self.readBrightness(sampleBuffer) { onBrightness(b) }
+        let taken = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
         DispatchQueue.main.async {
             self.imageAspect = aspect
             self.updateTracks(bodies: bodies, heads: heads, objects: objects)
             self.link?.frame(pb, people: self.linkPeople(mirrored: front), hfov: self.shortFovDeg, front: front, zoom: self.zoom,
-                             down: self.downInPicture(front: front))
+                             down: self.downInPicture(front: front),
+                             age: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) - taken)
         }
     }
 

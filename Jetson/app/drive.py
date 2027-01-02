@@ -20,6 +20,8 @@ class Drive:
         self.pan, self.body, self.set_at, self.alive = None, None, 0.0, True
         self.cm, self.cm_at, self.real_at = None, 0.0, -1e9
         self.volts = None
+        self.timed = lambda name, ms: None             # told how long commands took to go out
+        self.pressed = self.seen_at = None
         self.kick = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -101,9 +103,15 @@ class Drive:
                     elif body and (body != moving or now - drive_at > 0.15):
                         self._send(N=2, D1=DIRS[body[0]], D2=int(body[1]), T=HOLD_MS)
                         moving, drive_at = body, now
+                        if self.pressed:
+                            self.timed("press", (time.monotonic() - self.pressed) * 1000)
+                            self.pressed = None
                     elif self.pan is not None and (sent_pan is None or abs(self.pan - sent_pan) >= 0.5):
                         self._send(N=108, D1=round((90 + self.pan) * 10), D2=round(self.tilt * 10))
                         sent_pan = self.pan
+                        if self.seen_at:
+                            self.timed("head", (time.monotonic() - self.seen_at) * 1000)
+                            self.seen_at = None
                     elif now - volts_at > 5:
                         self._send(H="v", N=26)
                         volts_at = now
